@@ -62,7 +62,7 @@
     if(!answer || !financialCautions.has(answer.choice))return '';
     return readings.financial_resilience[answer.choice];
   }
-  const messages = {BLOCKED:'El Motor Scoring o las condiciones del lote impiden consultar este piloto.', INSUFFICIENT_DATA:'Faltan datos para evaluar este producto.', AUTH_REQUIRED:'El servidor rechazó el acceso. Revisa el token local.', DISABLED:'JEV está desactivado en el servidor.', UNAVAILABLE:'JEV no está disponible. No se reintentó la consulta.', INVALID_RESPONSE:'La respuesta no pasó la validación. No se utiliza para decidir.', STALE:'Los datos cambiaron. Esta observación ya no corresponde al análisis actual.'};
+  const messages = {...adapter.ERROR_MESSAGES, BLOCKED:'Las condiciones del lote impiden consultar este piloto.', INSUFFICIENT_DATA:'Faltan datos para evaluar este producto.', AUTH_REQUIRED:'El servidor rechazó el acceso. Revisa el token local.', DISABLED:'JEV está desactivado en el servidor.', UNAVAILABLE:'JEV no está disponible. No se reintentó la consulta.', INVALID_RESPONSE:'La respuesta no pasó la validación. No se utiliza para decidir.', STALE:'Los datos cambiaron. Esta observación ya no corresponde al análisis actual.'};
   function node(tag, text, parent) {const e=d.createElement(tag);if(text!==undefined)e.textContent=text;if(parent)parent.appendChild(e);return e;}
   function fieldList(ids){return ids.map(id=>fieldLabels[id]||id).join(' · ');}
   function init() {

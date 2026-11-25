@@ -5,6 +5,28 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (contract) {
   'use strict';
   const RECORD_KEY = 'amazon_compuesto_jev_observations_v01';
+  // Display only known codes, never raw response bodies or provider messages.
+  const ERROR_MESSAGES = Object.freeze({
+    PROVIDER_BAD_REQUEST:'TypeSafe rechazó el formato o los parámetros de la consulta (400). No se reintentó la consulta.',
+    PROVIDER_AUTH_ERROR:'TypeSafe rechazó la clave del proveedor (401). Revisa TYPESAFE_API_KEY en el servidor local. No se reintentó la consulta.',
+    PROVIDER_PAYMENT_REQUIRED:'TypeSafe rechazó la consulta con código 402. Revisa la facturación y el estado de la cuenta del proveedor. No se reintentó la consulta.',
+    PROVIDER_FORBIDDEN:'TypeSafe denegó el acceso a la consulta (403). Revisa los permisos de la cuenta y del modelo. No se reintentó la consulta.',
+    PROVIDER_NOT_FOUND:'TypeSafe no encontró el recurso solicitado (404). Revisa la configuración del servicio y del modelo. No se reintentó la consulta.',
+    PROVIDER_LIMIT:'TypeSafe devolvió un límite de servicio (429). Revisa los límites y el estado de la cuenta del proveedor. No se reintentó la consulta.',
+    PROVIDER_OVERLOADED:'TypeSafe informó sobrecarga del servicio (529). No se reintentó la consulta.',
+    PROVIDER_SERVER_ERROR:'TypeSafe respondió con un error de servidor (5xx). No se reintentó la consulta.',
+    PROVIDER_HTTP_ERROR:'TypeSafe rechazó la consulta con un error HTTP no clasificado. No se reintentó la consulta.',
+    PROVIDER_CONNECTION_ERROR:'El servidor local no pudo completar la conexión con TypeSafe. No se reintentó la consulta.',
+    UPSTREAM_TIMEOUT:'Se agotó el tiempo de espera del servidor al consultar TypeSafe. No se recibió una respuesta válida ni se reintentó la consulta.',
+    LOCAL_LIMIT:'El servidor local alcanzó su límite de consultas. No se envió esta consulta a TypeSafe.',
+    INVALID_INPUT:'El servidor local rechazó los datos de la consulta. Revisa el análisis y actualiza la calculadora.',
+    INVALID_HOST:'El servidor local rechazó la dirección utilizada. Abre la calculadora desde su dirección local configurada.',
+    INVALID_ORIGIN:'El servidor local rechazó el origen de la consulta. Abre la calculadora desde su dirección local configurada.',
+    SERVER_ERROR:'El servidor local tuvo un error interno. No se reintentó la consulta.',
+    CLIENT_TIMEOUT:'El navegador agotó el tiempo de espera del servidor local. No se reintentó la consulta.',
+    NETWORK_ERROR:'El navegador no pudo completar la conexión con el servidor local. No se reintentó la consulta.'
+  });
+  const failureCodes = new Set(['BLOCKED','INSUFFICIENT_DATA','AUTH_REQUIRED','DISABLED','INVALID_RESPONSE','UNAVAILABLE',...Object.keys(ERROR_MESSAGES)]);
   const copy = value => JSON.parse(JSON.stringify(value));
   function captureBrowser(w, options) {
     options = options || {};
@@ -106,7 +128,8 @@
           record.fingerprint = reply.fingerprint;
           record.status = 'READY';
         } catch (error) {
-          record.status = ['INVALID_RESPONSE','AUTH_REQUIRED','DISABLED'].includes(error.code) ? error.code : 'UNAVAILABLE';
+          record.status = failureCodes.has(error.code) ? error.code : 'UNAVAILABLE';
+          if(ERROR_MESSAGES[record.status])record.message=ERROR_MESSAGES[record.status];
         } finally { pending = false; }
       }
       try { if (options.capture().signature !== snapshot.signature) record.status='STALE'; }
@@ -141,8 +164,15 @@
       try {
         const response = await w.fetch(endpoint.href, {method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+accessToken},
           body:JSON.stringify(payload), signal:controller.signal, cache:'no-store', credentials:'omit', redirect:'error'});
-        if (!response.ok) { const error=new Error('Consulta no disponible.'); error.code=response.status===401?'AUTH_REQUIRED':response.status===503?'DISABLED':'UNAVAILABLE'; throw error; }
-        return await response.json();
+        if (!response.ok) {
+          let code;try{const body=await response.json();if(body&&failureCodes.has(body.status))code=body.status;}catch{}
+          const error=new Error('Consulta no disponible.');
+          error.code=code||(response.status===401?'AUTH_REQUIRED':response.status===503?'DISABLED':response.status===429?'LOCAL_LIMIT':'UNAVAILABLE');throw error;
+        }
+        try{return await response.json();}catch{const error=new Error('Respuesta del servidor inválida.');error.code='INVALID_RESPONSE';throw error;}
+      } catch(error) {
+        if(!failureCodes.has(error.code))error.code=controller.signal.aborted?'CLIENT_TIMEOUT':'NETWORK_ERROR';
+        throw error;
       } finally { w.clearTimeout(timer); }
     }, writeRecord:record => {
       const records=JSON.parse(w.localStorage.getItem(RECORD_KEY)||'[]');
@@ -150,5 +180,5 @@
       records.push(record); w.localStorage.setItem(RECORD_KEY,JSON.stringify(records.slice(-100)));
     }});
   }
-  return Object.freeze({RECORD_KEY, captureBrowser, createObserver, browserObserver});
+  return Object.freeze({RECORD_KEY, ERROR_MESSAGES, captureBrowser, createObserver, browserObserver});
 });

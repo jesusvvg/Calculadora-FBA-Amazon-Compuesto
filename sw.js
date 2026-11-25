@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261125-jev-observation-wait-73";
+var CACHE = "fba-calc-motor-scoring-v1-20261125-jev-error-details-74";
 var ASSETS = [
   "./",
   "./index.html",

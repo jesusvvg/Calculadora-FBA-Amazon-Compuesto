@@ -77,14 +77,15 @@ function createServer(options={}) {
         try {
           const upstream=await fetchImpl(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+apiKey},
             body:JSON.stringify(plan.request),signal:controller.signal,redirect:'error'});
-          if(!upstream.ok){await upstream.body?.cancel();throw error(upstream.status===401?'PROVIDER_AUTH_ERROR':
-            upstream.status===429?'PROVIDER_LIMIT':upstream.status===529?'PROVIDER_OVERLOADED':'UNAVAILABLE',502);}
+          if(!upstream.ok){await upstream.body?.cancel();const code={400:'PROVIDER_BAD_REQUEST',401:'PROVIDER_AUTH_ERROR',402:'PROVIDER_PAYMENT_REQUIRED',
+            403:'PROVIDER_FORBIDDEN',404:'PROVIDER_NOT_FOUND',429:'PROVIDER_LIMIT',529:'PROVIDER_OVERLOADED'}[upstream.status];
+            throw error(code||(upstream.status>=500?'PROVIDER_SERVER_ERROR':'PROVIDER_HTTP_ERROR'),502);}
           let result;
           try{result=contract.validateResponse(await readUpstream(upstream,65536),plan.request.questions);}catch(e){throw error('INVALID_RESPONSE',502);}
           metrics.acceptedResponses++;metrics.inputTokens+=result.usage.input_tokens;metrics.outputTokens+=result.usage.output_tokens;
           return json(res,200,{status:'READY',mode:'OBSERVATION',contractVersion:contract.VERSION,analysisId:envelope.analysisId,
             fingerprint:digest(JSON.stringify(plan.request.state)),skipped:plan.skipped,result,latencyMs:Math.max(0,now()-started)});
-        } catch(e) {if(e.status)throw e;throw error(controller.signal.aborted?'UPSTREAM_TIMEOUT':'UNAVAILABLE',502);}
+        } catch(e) {if(e.status)throw e;throw error(controller.signal.aborted?'UPSTREAM_TIMEOUT':'PROVIDER_CONNECTION_ERROR',502);}
         finally {clearTimeout(timer);res.removeListener('close',disconnected);active--;}
       }
       if(req.method==='GET' || req.method==='HEAD') {

@@ -32,8 +32,9 @@ async function close(server){server.closeAllConnections();await new Promise(reso
     assert(!init.body.includes('supplierName'),'supplier identity excluded');
     assert(!init.body.includes('financialScore'),'internal scores excluded');
     if(mode==='slow')await new Promise(resolve=>slowResolve=resolve);
+    if(mode==='network')throw new TypeError(apiKey);
     if(mode==='timeout')await new Promise((resolve,reject)=>init.signal.addEventListener('abort',()=>reject(new Error('abort')),{once:true}));
-    if(['401','429','529'].includes(mode))return new Response('{}',{status:Number(mode)});
+    if(['400','401','402','403','404','418','429','500','529'].includes(mode))return new Response('{}',{status:Number(mode)});
     const reply=responseFor(request);
     if(readingMode!=='favorable'){
       for(const [id,answer]of Object.entries(reply.answers)){
@@ -85,9 +86,19 @@ async function close(server){server.closeAllConnections();await new Promise(reso
     r=await fetch(base+'/api/jev/review',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:'x'.repeat(17000)});assert.equal(r.status,413);
     const partial=clone(snapshot.state);partial.market.sellersFba30=null;r=await post(partial);body=await r.json();assert.equal(r.status,200);assert.deepEqual(body.skipped,['market_pressure']);assert.equal(Object.keys(body.result.answers).length,3);
     const old=clone(snapshot.state);old.market.observationAgeDays=31;count=calls.length;r=await post(old);assert.equal((await r.json()).status,'INSUFFICIENT_DATA');assert.equal(calls.length,count);
-    for(const [next,code]of [['invalid','INVALID_RESPONSE'],['oversize','INVALID_RESPONSE'],['401','PROVIDER_AUTH_ERROR'],['429','PROVIDER_LIMIT'],['529','PROVIDER_OVERLOADED'],['timeout','UPSTREAM_TIMEOUT']]){mode=next;r=await post(snapshot.state);assert.equal(r.status,502);body=await r.json();assert.equal(body.status,code);assert(!JSON.stringify(body).includes(apiKey));}
+    for(const [next,code]of [['invalid','INVALID_RESPONSE'],['oversize','INVALID_RESPONSE'],['400','PROVIDER_BAD_REQUEST'],['401','PROVIDER_AUTH_ERROR'],['402','PROVIDER_PAYMENT_REQUIRED'],['403','PROVIDER_FORBIDDEN'],['404','PROVIDER_NOT_FOUND'],['418','PROVIDER_HTTP_ERROR'],['500','PROVIDER_SERVER_ERROR'],['network','PROVIDER_CONNECTION_ERROR'],['429','PROVIDER_LIMIT'],['529','PROVIDER_OVERLOADED'],['timeout','UPSTREAM_TIMEOUT']]){mode=next;r=await post(snapshot.state);assert.equal(r.status,502);body=await r.json();assert.equal(body.status,code);assert(!JSON.stringify(body).includes(apiKey));const failure=await adapter.browserObserver(w,{accessToken:token}).evaluate();assert.equal(failure.status,code,'the browser preserves the server error code');assert(!JSON.stringify(failure).includes(apiKey));}
     mode='ready';const observer=w.JevObserverAdapter.browserObserver(w,{accessToken:token});const record=await observer.evaluate();assert.equal(record.status,'READY');assert.equal(record.saved,true);assert.equal(record.identity.asin,state.product.asin);assert.equal(record.baseline.final.decision,'COMPRAR PILOTO');assert.deepEqual(saved(w),before);assert.deepEqual(clone(w.AMAZON_CAPITAL_BALANCE()),capital);assert.deepEqual(clone(w.MOTOR_SCORING_ENGINE.final),decision);assert(!w.localStorage.getItem(adapter.RECORD_KEY).includes(apiKey));assert(!w.localStorage.getItem(adapter.RECORD_KEY).includes(token));
     const noToken=await adapter.browserObserver(w).evaluate();assert.equal(noToken.status,'AUTH_REQUIRED');
+    const originalFetch=w.fetch;let diagnosticHits=0;
+    try{
+      w.fetch=async()=>{diagnosticHits++;return new Response(JSON.stringify({status:'PRIVATE_UNRECOGNIZED_'+apiKey,message:apiKey}),{status:502});};
+      const unknownFailure=await adapter.browserObserver(w,{accessToken:token}).evaluate();
+      assert.equal(unknownFailure.status,'UNAVAILABLE');assert(!JSON.stringify(unknownFailure).includes(apiKey));assert.equal(diagnosticHits,1,'unknown errors never trigger a retry');
+      w.fetch=async()=>{diagnosticHits++;throw new TypeError(apiKey);};
+      const networkFailure=await adapter.browserObserver(w,{accessToken:token}).evaluate();
+      assert.equal(networkFailure.status,'NETWORK_ERROR');assert.match(networkFailure.message,/servidor local/);assert(!JSON.stringify(networkFailure).includes(apiKey));assert.equal(diagnosticHits,2);
+    }finally{w.fetch=originalFetch;}
+
     mode='slow';const inProgress=observer.evaluate();await wait(40);count=calls.length;assert.equal((await observer.evaluate()).status,'PENDING');assert.equal(calls.length,count);w.document.getElementById('jev_asin').value='B0TESTOTHER';slowResolve();const stale=await inProgress;assert.equal(stale.status,'STALE');assert.equal(stale.identity.asin,state.product.asin);w.document.getElementById('jev_asin').value=state.product.asin;mode='ready';
     await observer.evaluate();w.document.getElementById('p_precio').value='35';assert.equal(observer.latest().status,'STALE');w.document.getElementById('p_precio').value='39.99';
     w.document.getElementById('ops-buy').click();const units=w.document.getElementById('op-buy-units');units.value='2';units.dispatchEvent(new w.Event('input',{bubbles:true}));const chosen=adapter.captureBrowser(w);assert.equal(chosen.state.lot.selectedUnits,2);assert.equal(chosen.state.lot.entryCapitalUsd,30);assert.equal(chosen.baseline.recommendationAppliesToChosenLot,false);assert.equal(chosen.state.lot.netProfitUnitUsd,w.MOTOR_SCORING_ENGINE.evaluatePurchaseFinancial(2,30).net);w.document.getElementById('op-buy-cancel').click();assert.equal(w.document.getElementById('operations_history').nextElementSibling,localPanel);
@@ -98,6 +109,14 @@ async function close(server){server.closeAllConnections();await new Promise(reso
     readingMode='insufficient';panelButton.click();await wait(80);assert.match(get('jev_observer_interpretation').textContent,/Completar evidencia antes de avanzar/);assert(!get('jev_observer_interpretation').textContent.includes('Piloto sin observaciones'));
     readingMode='caution';panelButton.click();await wait(80);readingMode='favorable';assert.match(get('jev_observer_interpretation').textContent,/Revisar piloto y completar evidencia/);assert.match(get('jev_observer_interpretation').textContent,/observaciones en: Resistencia financiera/);assert.match(get('jev_observer_interpretation').textContent,/precio mínimo reciente reduce el colchón/);assert.match(get('jev_observer_interpretation').textContent,/evidencia en: Rotación/);assert.deepEqual(clone(w.MOTOR_SCORING_ENGINE.final),decision);
     get('jev_observer_simulated').checked=false;get('jev_observer_simulated').dispatchEvent(new w.Event('change',{bubbles:true}));assert.match(get('jev_observer_status').textContent,/datos cambiaron/i);assert.equal((get('jev_observer_panel').textContent.match(/Los datos cambiaron\./g)||[]).length,1);assert.equal(get('jev_observer_interpretation'),null);assert.notEqual(get('jev_final_decision').parentNode.id,'jev_observer_motor_detail');get('jev_observer_simulated').checked=true;get('jev_observer_simulated').dispatchEvent(new w.Event('change',{bubbles:true}));assert.deepEqual(saved(w),panelStorage);assert.deepEqual(clone(w.AMAZON_CAPITAL_BALANCE()),panelCapital);assert(!JSON.stringify({...w.localStorage}).includes(token));get('jev_asin').value='B0OTHER1234';await wait(1100);assert(panelButton.disabled);assert.match(get('jev_observer_status').textContent,/datos cambiaron/i);assert.equal(get('jev_observer_result').querySelectorAll('tbody tr').length,0);assert.equal(calls.length,count+3);get('jev_asin').value=state.product.asin;get('jev_observer_lock').click();assert(panelButton.disabled);assert.equal(get('jev_observer_result').textContent,'');
+    // A provider timeout is displayed as such, without a paid automatic retry.
+    get('jev_observer_token').value=token;get('jev_observer_unlock').click();
+    mode='timeout';const timeoutCalls=calls.length;panelButton.click();await wait(650);mode='ready';
+    assert.equal(calls.length,timeoutCalls+1);
+    assert.match(get('jev_observer_result').textContent,/tiempo de espera.*TypeSafe/);
+    assert(!get('jev_observer_result').textContent.includes('JEV no está disponible'));
+    assert.deepEqual(clone(w.AMAZON_CAPITAL_BALANCE()),capital);assert.deepEqual(clone(w.MOTOR_SCORING_ENGINE.final),decision);
+    get('jev_observer_lock').click();
     // Reproduce the reported 55% market coverage with a real Scoring ESPERAR result.
     const waitingState=clone(state);
     Object.assign(waitingState.market,{bsrCurrent:null,bsrTrend:'NO VERIFICADO',salesEstimatedMonthly:null,buyBox:'NO VERIFICADA',seasonality:'NO VERIFICADA'});
