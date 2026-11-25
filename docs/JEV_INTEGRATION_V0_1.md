@@ -191,6 +191,7 @@ Estados locales previstos: `DISABLED`, `BLOCKED`, `PENDING`, `READY`,
 
 | Caso | Comportamiento v0.1 |
 |---|---|
+| Scoring en ESPERAR por cobertura insuficiente | Permitir observación parcial si las puertas obligatorias y el lote son válidos; consultar solo bloques con datos mínimos, sin cambiar ESPERAR ni habilitar la compra |
 | Elegibilidad no autorizada/no verificada/requiere aprobación | No consultar para una compra; conservar DESCARTAR/ESPERAR del Scoring |
 | Puerta de match/origen/marca o economía bloquea | Conservar bloqueo; JEV no puede levantarlo |
 | Capital insuficiente o límite impide el lote | Conservar validación de compra, sin aprobación por IA |
@@ -219,6 +220,15 @@ validada podría exigir revisar, pero nunca liberar una puerta ni promover
 ESPERAR/DESCARTAR a COMPRAR. Esa política no está habilitada ahora.
 
 ## 8. Verificación necesaria antes de activar
+
+Desde la corrección del 25-11-2026, la consulta no requiere una recomendación
+previa de COMPRAR PILOTO. Con ESPERAR utiliza las unidades introducidas en el
+análisis (de 1 a 5), conserva el costo del lote completo y no reduce unidades
+silenciosamente. Mantiene las puertas de elegibilidad, FBA vigente para el mismo
+producto, match, marca, origen, economía y concentración. Si no existe ningún
+bloque con datos mínimos, no llama al proveedor. Una respuesta favorable no
+cambia la decisión ni permite registrar una compra. En la lectura conjunta,
+ESPERAR y su motivo permanecen visibles.
 
 - Prueba autenticada en servidor con un caso sintético y respuesta validada.
 - Casos de cada puerta de elegibilidad, economía y capital: ninguna consulta

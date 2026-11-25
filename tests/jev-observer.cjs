@@ -98,6 +98,57 @@ async function close(server){server.closeAllConnections();await new Promise(reso
     readingMode='insufficient';panelButton.click();await wait(80);assert.match(get('jev_observer_interpretation').textContent,/Completar evidencia antes de avanzar/);assert(!get('jev_observer_interpretation').textContent.includes('Piloto sin observaciones'));
     readingMode='caution';panelButton.click();await wait(80);readingMode='favorable';assert.match(get('jev_observer_interpretation').textContent,/Revisar piloto y completar evidencia/);assert.match(get('jev_observer_interpretation').textContent,/observaciones en: Resistencia financiera/);assert.match(get('jev_observer_interpretation').textContent,/precio mínimo reciente reduce el colchón/);assert.match(get('jev_observer_interpretation').textContent,/evidencia en: Rotación/);assert.deepEqual(clone(w.MOTOR_SCORING_ENGINE.final),decision);
     get('jev_observer_simulated').checked=false;get('jev_observer_simulated').dispatchEvent(new w.Event('change',{bubbles:true}));assert.match(get('jev_observer_status').textContent,/datos cambiaron/i);assert.equal((get('jev_observer_panel').textContent.match(/Los datos cambiaron\./g)||[]).length,1);assert.equal(get('jev_observer_interpretation'),null);assert.notEqual(get('jev_final_decision').parentNode.id,'jev_observer_motor_detail');get('jev_observer_simulated').checked=true;get('jev_observer_simulated').dispatchEvent(new w.Event('change',{bubbles:true}));assert.deepEqual(saved(w),panelStorage);assert.deepEqual(clone(w.AMAZON_CAPITAL_BALANCE()),panelCapital);assert(!JSON.stringify({...w.localStorage}).includes(token));get('jev_asin').value='B0OTHER1234';await wait(1100);assert(panelButton.disabled);assert.match(get('jev_observer_status').textContent,/datos cambiaron/i);assert.equal(get('jev_observer_result').querySelectorAll('tbody tr').length,0);assert.equal(calls.length,count+3);get('jev_asin').value=state.product.asin;get('jev_observer_lock').click();assert(panelButton.disabled);assert.equal(get('jev_observer_result').textContent,'');
+    // Reproduce the reported 55% market coverage with a real Scoring ESPERAR result.
+    const waitingState=clone(state);
+    Object.assign(waitingState.market,{bsrCurrent:null,bsrTrend:'NO VERIFICADO',salesEstimatedMonthly:null,buyBox:'NO VERIFICADA',seasonality:'NO VERIFICADA'});
+    const waitingDom=await JSDOM.fromURL(base,{resources:'usable',runScripts:'dangerously',virtualConsole:vc,beforeParse(window){
+      window.localStorage.setItem('jev_v1',JSON.stringify(waitingState));window.localStorage.setItem('fba_v2',JSON.stringify({...inputs,p_unid:'3'}));
+      window.alert=()=>{};window.confirm=()=>true;window.fetch=(url,options)=>fetch(new URL(url,base),options);window.AbortController=AbortController;window.AbortSignal=AbortSignal;
+    }});
+    const ww=waitingDom.window, wg=id=>ww.document.getElementById(id);
+    try{
+      await wait(1000);
+      assert.deepEqual(errors,[]);
+      assert.equal(ww.MOTOR_SCORING_MARKET.result.coverage,.55);
+      assert.equal(ww.MOTOR_SCORING_ENGINE.final.decision,'ESPERAR');
+      assert.match(ww.MOTOR_SCORING_ENGINE.final.reason,/Cobertura de mercado insuficiente/);
+      const waitingDecision=clone(ww.MOTOR_SCORING_ENGINE.final),waitingCapital=clone(ww.AMAZON_CAPITAL_BALANCE()),waitingStorage=saved(ww),waitingCalls=calls.length;
+      const waitingSnapshot=adapter.captureBrowser(ww);
+      assert.equal(waitingSnapshot.state.lot.selectedUnits,3);
+      assert.equal(waitingSnapshot.state.lot.entryCapitalUsd,41);
+      assert.equal(waitingSnapshot.baseline.recommendationAppliesToChosenLot,false);
+      assert.deepEqual(contract.buildRequest(waitingSnapshot.state).skipped,['rotation_support','inventory_lockup']);
+      assert(wg('ops-buy').disabled);
+      assert(wg('jev_observer_evaluate').disabled,'private access is still required for partial observation');
+      wg('jev_observer_token').value=token;wg('jev_observer_unlock').click();
+      assert(!wg('jev_observer_evaluate').disabled,'ESPERAR does not block a supported partial consultation');
+      assert.equal(calls.length,waitingCalls,'enabling partial access does not call the paid provider');
+      wg('jev_observer_evaluate').click();await wait(100);
+      assert.equal(calls.length,waitingCalls+1);
+      assert.deepEqual(Object.keys(calls.at(-1).questions),['financial_resilience','market_pressure']);
+      assert.match(wg('jev_observer_interpretation').textContent,/ESPERAR · observación complementaria/);
+      assert.match(wg('jev_observer_interpretation').textContent,/compra permanece bloqueada/);
+      assert(!wg('jev_observer_interpretation').textContent.includes('piloto distinto'));
+      assert(!wg('jev_observer_result').textContent.includes('difiere del piloto recomendado'));
+      assert.match(wg('jev_observer_result').textContent,/No enviado a JEV/);
+      assert.match(wg('jev_observer_result').textContent,/BSR actual/);
+      assert.match(wg('jev_observer_result').textContent,/Estacionalidad/);
+      assert(wg('jev_observer_motor_detail').open,'ESPERAR and its reason remain visible after observation');
+      assert(wg('ops-buy').disabled);
+      assert.deepEqual(clone(ww.MOTOR_SCORING_ENGINE.final),waitingDecision);
+      assert.deepEqual(clone(ww.AMAZON_CAPITAL_BALANCE()),waitingCapital);
+      assert.deepEqual(saved(ww),waitingStorage,'partial observation cannot change analysis, purchases or capital');
+      const observerForWaiting=()=>adapter.browserObserver(ww,{accessToken:token});
+      const invalidStates=[];
+      for(const eligibility of ['NO AUTORIZADO','NO VERIFICADO','REQUIERE APROBACIÓN']){const s=clone(waitingState);s.eligibility.status=eligibility;invalidStates.push(s);}
+      for(const fulfillment of [null,{...waitingState.fulfillment,status:'FBA_RESTRICTED'},{...waitingState.fulfillment,validUntil:'2000-01-01T00:00:00Z'},{...waitingState.fulfillment,asin:'B0OTHER1234'}]){const s=clone(waitingState);s.fulfillment=fulfillment;invalidStates.push(s);}
+      for(const invalidState of invalidStates){ww.localStorage.setItem('jev_v1',JSON.stringify(invalidState));assert.equal((await observerForWaiting().evaluate()).status,'BLOCKED');}
+      const noEvidence=clone(waitingState);noEvidence.market.checkedAt=null;ww.localStorage.setItem('jev_v1',JSON.stringify(noEvidence));
+      assert.equal((await observerForWaiting().evaluate()).status,'INSUFFICIENT_DATA');
+      assert.equal(calls.length,waitingCalls+1,'missing evidence and mandatory gates never call upstream');
+      ww.localStorage.setItem('jev_v1',JSON.stringify(waitingState));wg('p_unid').value='6';
+      assert.equal((await observerForWaiting().evaluate()).status,'INSUFFICIENT_DATA','partial observation cannot silently shrink a lot larger than five units');
+    }finally{ww.close();}
     const handlers={};require('node:vm').runInNewContext(require('node:fs').readFileSync('sw.js','utf8'),{self:{addEventListener:(name,callback)=>handlers[name]=callback},URL});handlers.fetch({request:{method:'GET',url:base+'/api/jev/status'},respondWith:()=>assert.fail('private API response cached')});
     const plan=contract.buildRequest(snapshot.state),good=responseFor(plan.request),rounded=clone(good),q=rounded.answers.inventory_lockup,keys=Object.keys(q.probabilities);q.probabilities={[keys[0]]:.85,[keys[1]]:.15,[keys[2]]:0};q.confidence=.78;assert.doesNotThrow(()=>contract.validateResponse(rounded,plan.request.questions));
     for(const mutate of [x=>x.model='jev-new',x=>x.answers.extra={},x=>delete x.answers.inventory_lockup,x=>x.answers.inventory_lockup.confidence=.1,x=>x.usage.input_tokens=-1]){const bad=clone(good);mutate(bad);assert.throws(()=>contract.validateResponse(bad,plan.request.questions),{code:'INVALID_RESPONSE'});}

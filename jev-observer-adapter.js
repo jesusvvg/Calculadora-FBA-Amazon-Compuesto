@@ -16,13 +16,16 @@
     };
     const state = JSON.parse(w.localStorage.getItem('jev_v1') || '{}');
     const e = w.MOTOR_SCORING_ENGINE;
-    if (!e || !e.final || e.final.decision !== 'COMPRAR PILOTO') {
-      const error = new Error('El Motor Scoring todavía no permite un piloto.'); error.code = 'BLOCKED'; throw error;
+    if (!e || !e.final || !['COMPRAR PILOTO', 'ESPERAR'].includes(e.final.decision)) {
+      const error = new Error('El análisis del Motor Scoring no está disponible o el producto está descartado.'); error.code = 'BLOCKED'; throw error;
     }
-    if (text('jev_asin') !== state.product.asin || !state.product.asin) throw new Error('La identidad del análisis no está confirmada.');
+    if (!state.product || text('jev_asin') !== state.product.asin || !state.product.asin) throw new Error('La identidad del análisis no está confirmada.');
+    // Consultation is independent of the purchase recommendation; retain the mandatory FBA gate.
+    const fbaGate = w.FBA_VERIFICATION ? w.FBA_VERIFICATION.gate(state) : {reason:'Verificación FBA no disponible: recarga la Calculadora.'};
+    if (fbaGate) { const error = new Error(fbaGate.reason); error.code = 'BLOCKED'; throw error; }
     if (w.document.getElementById('op-edit-units')) throw new Error('Finaliza la edición de la compra antes de consultar otro análisis.');
     const chosen = w.document.getElementById('op-buy-units');
-    const units = chosen ? number('op-buy-units') : e.final.pilotUnits;
+    const units = chosen ? number('op-buy-units') : e.final.decision === 'COMPRAR PILOTO' ? e.final.pilotUnits : number('p_unid');
     if (!Number.isInteger(units) || units < 1 || units > 5) throw new Error('El observador acepta pilotos de una a cinco unidades.');
     const c = state.costs && state.costs.checkout, p = state.costs && state.costs.prep, r = state.returns;
     if (!c || !p || !r) throw new Error('Faltan costos o devoluciones.');
@@ -70,7 +73,7 @@
     const clean = contract.normalizeState(observed);
     const identity = {asin:state.product.asin, marketplace:state.product.marketplace};
     const baseline = {final:copy(e.final), confidence:copy(e.confidence), financialScore:fin.score,
-      recommendationAppliesToChosenLot:units === e.final.pilotUnits && Math.abs(investment-e.final.pilotCapital) < 1e-6};
+      recommendationAppliesToChosenLot:e.final.decision === 'COMPRAR PILOTO' && units === e.final.pilotUnits && Math.abs(investment-e.final.pilotCapital) < 1e-6};
     const sourceMetadata = {eligibility:copy(state.eligibility), matchCheckedAt:v.productMatch && v.productMatch.checkedAt || null,
       marketSource:m.source || 'MANUAL', marketCheckedAt:m.checkedAt || null};
     // Signature includes raw numerical inputs and provenance, even if rounded totals coincide.
