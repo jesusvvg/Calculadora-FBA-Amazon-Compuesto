@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261125-jev-error-details-74";
+var CACHE = "fba-calc-motor-scoring-v1-20261126-scanner-fusion-75";
 var ASSETS = [
   "./",
   "./index.html",
@@ -15,9 +15,9 @@ var ASSETS = [
   "./jev-observer-contract.js",
   "./jev-observer-adapter.js",
   "./jev-observer-panel.js",
-  "./data-tools.js?v=68",
+  "./data-tools.js?v=75",
   "./fba-verification.js?v=1",
-  "./scanner-bridge.js?v=2",
+  "./scanner-bridge.js?v=3",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

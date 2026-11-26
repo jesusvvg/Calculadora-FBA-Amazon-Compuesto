@@ -4,9 +4,11 @@
  * Reglas:
  *  - Leer y validar NO escribe nada. Solo «Importar seleccionados» escribe, y escribe
  *    UNA clave (motor_scoring_asin_v1); si el ASIN es el producto activo, además su
- *    evidencia externa en jev_v1, con restauración si la segunda escritura falla.
+ *    evidencia externa en jev_v1; «Completar campos vacíos» también puede escribir fba_v2.
+ *    Si falla una escritura se restauran todas las anteriores.
  *  - Los prospectos entran al catálogo como CANDIDATOS: nunca reemplazan el producto
- *    activo, ni tocan operaciones, capital, gastos ni análisis manuales.
+ *    activo, ni tocan operaciones, capital ni gastos. Solo completan vacíos con la opción visible;
+ *    nunca reemplazan valores ya cargados, costos reales ni verificaciones manuales.
  *  - Nada desconocido se interpreta como favorable. No se fabrican fechas: se conservan
  *    las del archivo (exported_at, last_checked, fees.fetched_at, expires_at).
  *  - Publicar (listing) y FBA son estados separados.
@@ -349,6 +351,52 @@
     return { asin: d.asin, updatedAt: importedAt, state: state, inputs: inputs, origin: "SCANNER" };
   }
 
+  function blank(v) { return v === undefined || v === null || (typeof v === "string" && !v.trim()); }
+  function unknown(v) { return blank(v) || /^NO VERIFICAD[OA]$/.test(v); }
+  // Solo datos con equivalencia en el contrato actual. Nunca deducir ventas, Buy Box o tendencia de un BSR.
+  function completeMissing(state, inputs, d) {
+    var filled = [], kept = [], p = state.product || (state.product = {}), m = state.market || (state.market = {});
+    function put(obj, key, value, label) {
+      if (blank(value)) return;
+      if (blank(obj[key])) { obj[key] = value; filled.push(label); } else kept.push(label);
+    }
+    put(p, "upcEan", d.gtin, "UPC/EAN"); put(p, "brand", d.brand, "Marca"); put(p, "category", d.category, "Categoría");
+    if (d.bsrCurrent !== null && d.bsrCurrent !== undefined && blank(m.bsrCurrent)) {
+      m.bsrCurrent = d.bsrCurrent;
+      // No rejuvenecer el resto de los datos manuales al completar un solo campo.
+      var hasManualMarket = Object.keys(m).some(function (k) {
+        return ["bsrCurrent", "source", "checkedAt"].indexOf(k) < 0 && !unknown(m[k]);
+      });
+      if (hasManualMarket) m.source = "MIXTA";
+      else { m.source = "SCANNER"; m.checkedAt = d.lastChecked; }
+      filled.push("BSR actual");
+    } else if (d.bsrCurrent !== null && d.bsrCurrent !== undefined) kept.push("BSR actual");
+    var sale = d.salePrice || d.amazonPrice;
+    put(inputs, "p_precio", sale ? String(sale) : null, "Precio de venta");
+    // Las comisiones corresponden al precio consultado por el Scanner. No trasladarlas a otro precio.
+    var samePrice = sale && !blank(inputs.p_precio) && Math.abs(Number(inputs.p_precio) - sale) < 0.005;
+    if (samePrice && d.feesVerified && d.fees) {
+      put(inputs, "p_ref", d.fees.referral !== null ? String(round2(d.fees.referral / sale * 100)) : null, "Referral (%)");
+      put(inputs, "p_fba", d.fees.fba !== null ? String(round2(d.fees.fba + (d.fees.other || 0))) : null, "Comisión FBA y otras");
+    }
+    return { filled: filled, kept: kept };
+  }
+
+  // Lista de trabajo: un valor cargado no equivale a una verificación ni a una autorización.
+  function completionStatus(state, inputs) {
+    state = state || {}; inputs = inputs || {};
+    var p = state.product || {}, m = state.market || {}, missing = [];
+    [[p.upcEan,"UPC/EAN"],[p.brand,"Marca"],[p.category,"Categoría"],[inputs.p_precio,"Precio de venta"],
+      [inputs.p_ref,"Referral (%)"],[inputs.p_fba,"Comisión FBA y otras"],[m.bsrCurrent,"BSR actual"],
+      [m.bsrTrend,"Tendencia BSR"],[m.salesEstimatedMonthly,"Ventas estimadas / mes"],
+      [m.sellersFbaCurrent,"Sellers FBA actuales"],[m.sellersFba30,"Sellers FBA hace 30 días"],
+      [m.priceAvg30,"Precio promedio 30 días"],[m.priceAvg90,"Precio promedio 90 días"],
+      [m.priceAvg180,"Precio promedio 180 días"],[m.priceMinRecent,"Precio mínimo reciente"],
+      [m.priceStability,"Estabilidad de precio"],[m.buyBox,"Buy Box"],[m.amazonSeller,"Amazon como vendedor"],
+      [m.seasonality,"Estacionalidad"]].forEach(function (item) { if (unknown(item[0])) missing.push(item[1]); });
+    return missing;
+  }
+
   // ---------- plan de importación (puro) ----------
   function plan(storage, parsed, selected, opts) {
     opts = opts || {};
@@ -356,7 +404,7 @@
     var catalog = clone(isObj(storage.catalog) ? storage.catalog : {});
     var active = isObj(storage.active) ? clone(storage.active) : {};
     var activeAsin = active.product && active.product.asin ? String(active.product.asin).trim().toUpperCase() : "";
-    var activeChanged = false, results = [], want = {};
+    var activeChanged = false, activeInputs = clone(storage.inputs || {}), inputsChanged = false, results = [], want = {};
     (selected || []).forEach(function (a) { want[String(a).toUpperCase()] = true; });
     parsed.records.forEach(function (r) {
       if (!r.asin || !want[r.asin] || r.duplicate && !r.ok) {
@@ -366,33 +414,47 @@
       if (!r.ok) { results.push({ asin: r.asin, action: "RECHAZADO", reason: r.errors.join("; ") }); return; }
       var d = r.data, marketplace = d.marketplace || opts.marketplace || null;
       if (!marketplace) { results.push({ asin: r.asin, action: "RECHAZADO", reason: "Marketplace sin confirmar" }); return; }
+      var existing = r.asin === activeAsin ? active : (catalog[r.asin] && catalog[r.asin].state);
+      var ep = existing && existing.product || {};
+      if ((ep.marketplace && ep.marketplace !== marketplace) || (ep.condition && ep.condition !== "NEW")) {
+        results.push({ asin: r.asin, action: "RECHAZADO", reason: "El ASIN guardado tiene otro marketplace o condición. No se mezclaron sus datos." }); return;
+      }
       if (r.asin === activeAsin) {
-        if (active.scanner && active.scanner.exportedAt && active.scanner.exportedAt === d.exportedAt) { results.push({ asin: r.asin, action: "SIN CAMBIOS", reason: "Mismo archivo ya importado" }); return; }
-        applyEvidence(active, d, parsed.kind, importedAt, marketplace, opts); activeChanged = true;
-        results.push({ asin: r.asin, action: "EVIDENCIA ACTUALIZADA", reason: "Producto activo: se conserva tu análisis; solo cambia la evidencia del Scanner" });
+        var same = active.scanner && active.scanner.exportedAt && active.scanner.exportedAt === d.exportedAt;
+        var beforeInputs = JSON.stringify(activeInputs), report = opts.fillMissing ? completeMissing(active, activeInputs, d) : { filled: [], kept: [] };
+        if (!same) applyEvidence(active, d, parsed.kind, importedAt, marketplace, opts);
+        if (!same || report.filled.length) activeChanged = true;
+        if (beforeInputs !== JSON.stringify(activeInputs)) inputsChanged = true;
+        results.push({ asin: r.asin, action: same && !report.filled.length ? "SIN CAMBIOS" : "EVIDENCIA ACTUALIZADA",
+          reason: report.filled.length ? "Campos vacíos completados: " + report.filled.join(", ") + ". Se conservan los valores ya cargados." : (same ? "Mismo archivo ya importado" : "Producto activo: se conserva tu análisis; se actualiza la evidencia del Scanner"), filled: report.filled });
         return;
       }
       var rec = catalog[r.asin];
       if (isObj(rec) && isObj(rec.state)) {
-        if (rec.state.scanner && rec.state.scanner.exportedAt && rec.state.scanner.exportedAt === d.exportedAt) { results.push({ asin: r.asin, action: "SIN CAMBIOS", reason: "Mismo archivo ya importado" }); return; }
-        applyEvidence(rec.state, d, parsed.kind, importedAt, marketplace, opts); rec.updatedAt = importedAt;
-        results.push({ asin: r.asin, action: "EVIDENCIA ACTUALIZADA", reason: "Ya estaba en tu catálogo: se conserva tu análisis" });
+        var sameRec = rec.state.scanner && rec.state.scanner.exportedAt && rec.state.scanner.exportedAt === d.exportedAt;
+        rec.inputs = rec.inputs || {};
+        var recReport = opts.fillMissing ? completeMissing(rec.state, rec.inputs, d) : { filled: [], kept: [] };
+        if (!sameRec) applyEvidence(rec.state, d, parsed.kind, importedAt, marketplace, opts);
+        if (!sameRec || recReport.filled.length) rec.updatedAt = importedAt;
+        results.push({ asin: r.asin, action: sameRec && !recReport.filled.length ? "SIN CAMBIOS" : "EVIDENCIA ACTUALIZADA",
+          reason: recReport.filled.length ? "Campos vacíos completados: " + recReport.filled.join(", ") + ". Se conservan los valores ya cargados." : (sameRec ? "Mismo archivo ya importado" : "Ya estaba en tu catálogo: se conserva tu análisis"), filled: recReport.filled });
         return;
       }
       catalog[r.asin] = newCandidate(d, parsed.kind, importedAt, opts.defaults, storage.inputs, marketplace, opts);
       results.push({ asin: r.asin, action: "NUEVO", reason: d.candidateType === ECON
         ? "Agregado como candidato en REVISIÓN ECONÓMICA (no autoriza compra)" : "Agregado al catálogo como candidato" });
     });
-    return { catalog: catalog, active: activeChanged ? active : null, results: results };
+    return { catalog: catalog, active: activeChanged ? active : null, inputs: inputsChanged ? activeInputs : null, results: results };
   }
 
-  // Escritura: catálogo primero; si hay evidencia del activo, después jev_v1. Si falla, se restaura todo.
+  // Catálogo, estado del activo y (solo si cambian) sus inputs. Si falla, se restaura todo.
   function apply(ls, p) {
     var prev = {}, written = [];
     var changedCatalog = p.results.some(function (r) { return r.action === "NUEVO" || r.action === "EVIDENCIA ACTUALIZADA"; });
     var writes = [];
     if (changedCatalog) writes.push([CATALOG_KEY, JSON.stringify(p.catalog)]);
     if (p.active) writes.push([ACTIVE_KEY, JSON.stringify(p.active)]);
+    if (p.inputs) writes.push([INPUTS_KEY, JSON.stringify(p.inputs)]);
     try {
       writes.forEach(function (w) { prev[w[0]] = ls.getItem(w[0]); ls.setItem(w[0], w[1]); written.push(w[0]); });
       return { ok: true };
@@ -449,7 +511,7 @@
       var isEcon = r.candidateType === ECON;
       // Los candidatos en revisión económica no vienen marcados: se eligen a propósito.
       var check = r.ok ? '<input type="checkbox" class="sb-pick" value="' + esc(r.asin) + '"' + (isEcon ? "" : " checked") + ' aria-label="Importar ' + esc(r.asin) + '">' : "—";
-      var state = !r.ok ? tag(r.duplicate ? "DUPLICADO" : "RECHAZADO", "bad") : (exists ? tag(r.asin === activeAsin ? "ACTIVO · solo evidencia" : "YA EN CATÁLOGO · solo evidencia", "warn") : tag("NUEVO", "good"));
+      var state = !r.ok ? tag(r.duplicate ? "DUPLICADO" : "RECHAZADO", "bad") : (exists ? tag(r.asin === activeAsin ? "PRODUCTO ACTIVO" : "YA EN CATÁLOGO", "warn") : tag("NUEVO", "good"));
       if (r.ok && r.expired) state += tag("CADUCADO", "bad");
       var fvr = d && d.fbaVerification, mine = trustedRef(win.localStorage);
       if (fvr && fvr.accountRef && (!mine || normRef(fvr.accountRef) !== mine))
@@ -476,9 +538,11 @@
       (needsMarket ? '<label>Marketplace <select id="sb-market"><option value="">Elegir…</option><option value="US">Amazon.com · US</option><option value="CA">Amazon.ca · CA</option><option value="MX">Amazon.com.mx · MX</option></select></label>' : "") + "</div>" +
       (trustedRef(win.localStorage) ? "" : '<div class="note" style="margin-bottom:10px;border-left:4px solid var(--warn)">Para aceptar verificaciones FBA del Scanner, registra la <b>huella de tu cuenta</b> (Scanner → Configuración). Sin ella, el FBA importado queda en ESPERAR. ' +
         '<input id="sb-account" type="text" maxlength="12" autocomplete="off" placeholder="12 caracteres"> <button type="button" class="sb-btn sec" id="sb-account-save">Registrar huella</button></div>') +
-      '<div class="note" style="margin-bottom:10px">Vista previa: <b>todavía no se guardó nada</b>. Los seleccionados entran a tu catálogo como <b>candidatos</b>; tu producto activo, operaciones, capital y gastos no cambian. Ganancia y comisiones son <b>estimaciones del Scanner</b>; los costos de la tienda no se cargan solos. Importar no es una orden de compra.' +
+      '<div class="note" style="margin-bottom:10px">Vista previa: <b>todavía no se guardó nada</b>. Los productos nuevos entran al catálogo como <b>candidatos</b>. Si el ASIN ya existe, puedes completar sus campos vacíos; tus valores cargados se conservan. Ganancia y comisiones son <b>estimaciones del Scanner</b>; los costos de la tienda se muestran como referencia para que confirmes los costos reales. Importar no es una orden de compra.' +
       (econCount ? ' Los candidatos en <b>revisión económica</b> no cumplen los pisos del Scanner o su ganancia depende de la logística supuesta: vienen sin marcar y <b>no son autorización de compra</b>.' : "") + '</div>' +
       '<div class="scroll"><table class="sb-table"><thead><tr><th></th><th>ASIN</th><th>Tienda</th><th class="r">Venta Amazon</th><th>Permisos</th><th>Match</th><th class="r">Ganancia prelim./u</th><th>Estado y avisos</th><th class="r">Dato Amazon</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<div class="note" style="margin-top:10px">El archivo aporta ASIN, UPC/EAN si está disponible, precio de venta, BSR y comisiones. Ventas mensuales, tendencia BSR, sellers, Buy Box, estacionalidad y precios históricos deben completarse si faltan: el formato actual del Scanner no los incluye.</div>' +
+      '<label style="display:block;margin-top:10px"><input type="checkbox" id="sb-fill-missing" checked> Completar también campos vacíos de productos ya guardados</label>' +
       '<div class="sb-actions"><button type="button" class="sb-btn" id="sb-confirm"' + (okCount ? "" : " disabled") + '>Importar seleccionados</button><button type="button" class="sb-btn sec" id="sb-cancel">Cancelar</button></div><div id="sb-results"></div>';
     doc.getElementById("sb-cancel").addEventListener("click", function () { box.remove(); });
     var accSave = doc.getElementById("sb-account-save");
@@ -495,14 +559,14 @@
       if (!picks.length) { showResults(box, [], "No hay prospectos ni candidatos seleccionados.", "bad"); return; }
       var current = readStorage(win.localStorage);
       var pl = plan(current, parsed, picks, { marketplace: market, defaults: win.DEF || {}, importedAt: new Date().toISOString(),
-        trustedAccountRef: trustedRef(win.localStorage) });
+        trustedAccountRef: trustedRef(win.localStorage), fillMissing: doc.getElementById("sb-fill-missing").checked });
       var res = apply(win.localStorage, pl);
       if (!res.ok) { showResults(box, pl.results, res.error, "bad"); return; }
       doc.getElementById("sb-confirm").disabled = true;
       var counts = { NUEVO: 0, "EVIDENCIA ACTUALIZADA": 0, "SIN CAMBIOS": 0, RECHAZADO: 0, DUPLICADO: 0 };
       pl.results.forEach(function (r) { counts[r.action] = (counts[r.action] || 0) + 1; });
       showResults(box, pl.results, counts.NUEVO + " nuevos · " + counts["EVIDENCIA ACTUALIZADA"] + " con evidencia actualizada · " + counts["SIN CAMBIOS"] + " sin cambios · " +
-        (counts.RECHAZADO + counts.DUPLICADO) + " rechazados." + (pl.active ? " Recargando para mostrar la evidencia del producto activo…" : ""), "good", win);
+        (counts.RECHAZADO + counts.DUPLICADO) + " rechazados." + (pl.active ? " Recargando para mostrar los datos del producto activo…" : ""), "good", win);
       if (pl.active) win.setTimeout(function () { win.location.reload(); }, 600);
     });
   }
@@ -546,6 +610,7 @@
       " · logística " + esc((LOGISTICS[(er.costBasis || {}).logistics] || "supuesta")) + " · impuesto " + esc((er.costBasis || {}).sourceTax || "—") +
       " · comisiones " + esc((er.costBasis || {}).amazonFees || "—") + "</div></div>" : "";
     var fees = s.fees ? usd(s.fees.total) + " (referral " + usd(s.fees.referral) + " · FBA " + usd(s.fees.fba) + (s.fees.other ? " · otras " + usd(s.fees.other) : "") + ")" : "—";
+    var pending = completionStatus(st, readStorage(win.localStorage).inputs);
     var src = s.sourceUrl ? '<a href="' + esc(s.sourceUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(s.source || "tienda") + "</a>" : esc(s.source || "—");
     card.innerHTML = '<div class="cardtitle">Dato Scanner · evidencia importada ' + (expired ? tag("CADUCADO", "bad") : tag("vigente hasta " + fdate(s.expiresAt), "good")) + "</div>" +
       '<div class="flags">' + tag("Publicar: " + ((st.eligibility || {}).status || "—") + ((st.eligibility || {}).source === "SCANNER" ? " (Scanner)" : " (manual)"), "") +
@@ -560,8 +625,12 @@
       "<div>Ganancia preliminar/u<b>" + usd(s.netProfitEstimate) + "</b>logística " + (LOGISTICS[s.logisticsStatus] || "supuesta") + " " + usd(s.logisticsAssumed) + " · excluye " + esc((s.netProfitExcludes || []).join(", ") || "—") + "</div>" +
       "<div>Fechas<b>" + esc(fdate(s.lastChecked)) + "</b>exportado " + esc(fdate(s.exportedAt)) + " · comisiones " + esc(fdate(s.fees && s.fees.fetchedAt)) + "</div></div>" +
       '<div class="flags">' + flags + "</div>" +
-      '<div class="hint" style="margin-top:8px">Estos datos vienen del Scanner y no reemplazan tus costos reales: confírmalos en «Costo real y Prep Center». Revalida precio, permisos y FBA en Seller Central el día de la compra.</div>';
-    sect.insertBefore(card, sect.firstChild);
+      '<div class="hint" style="margin-top:8px">Estos datos vienen del Scanner y no reemplazan tus costos reales: confírmalos en «Costo real y Prep Center». Revalida precio, permisos y FBA en Seller Central el día de la compra.</div>' +
+      '<details id="sb-pending" style="margin-top:12px" open><summary><b>Datos por completar · ' + pending.length + '</b></summary><div class="note" style="margin-top:8px">' +
+      (pending.length ? esc(pending.join(" · ")) : "Los campos de identificación y mercado están cargados.") +
+      '</div><div class="hint">Completa los campos disponibles en «Identificación y elegibilidad» y «Mercado · datos manuales». Conserva la fuente y fecha en tus notas; un dato cargado no equivale a verificación. Revisa también costos reales, prep, envío, unidades y plan de salida antes de evaluar.</div></details>';
+    var importPanel = doc.getElementById("scanner-import-panel");
+    sect.insertBefore(card, importPanel ? importPanel.nextSibling : sect.firstChild);
   }
 
   function readFile(file, win, host) {
@@ -573,11 +642,19 @@
   }
 
   if (typeof window !== "undefined" && window.document) {
-    var start = function () { try { renderEvidence(window); } catch (e) { } };
+    var refresh;
+    var start = function () {
+      try { renderEvidence(window); } catch (e) { }
+      var sect = window.document.getElementById("p-prod");
+      if (sect) ["input", "change"].forEach(function (type) { sect.addEventListener(type, function (event) {
+        if (!/^(jev_|p_)/.test(event.target.id || "")) return;
+        window.clearTimeout(refresh); refresh = window.setTimeout(function () { renderEvidence(window); }, 50);
+      }); });
+    };
     if (window.document.readyState === "loading") window.document.addEventListener("DOMContentLoaded", start); else start();
   }
 
   return { ACCOUNT_KEY: ACCOUNT_KEY, SCHEMA_V23: SCHEMA_V23, LEGACY_SCHEMA: LEGACY_SCHEMA, parse: parse, plan: plan, apply: apply, fbaGate: fbaGate,
-    newCandidate: newCandidate, readFile: readFile, renderPreview: renderPreview, renderEvidence: renderEvidence, openInCalculator: openInCalculator,
+    newCandidate: newCandidate, completeMissing: completeMissing, completionStatus: completionStatus, readFile: readFile, renderPreview: renderPreview, renderEvidence: renderEvidence, openInCalculator: openInCalculator,
     FBA_LABEL: FBA_LABEL };
 });

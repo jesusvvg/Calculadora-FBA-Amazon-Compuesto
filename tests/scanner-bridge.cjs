@@ -140,6 +140,38 @@ function core(){
   assert.equal(res.ok,false);assert.match(res.error,/No se guardó nada/);assert.deepEqual(ls.dump(),{[CAT]:'{"prev":1}',[KEY]:'{"product":{"asin":"B0FAKE0003"}}'});
   const ls2=memLS({},()=>true);assert.equal(SB.apply(ls2,pl).ok,false);assert.deepEqual(ls2.dump(),{});
 
+  // Fusión optativa: completar vacíos sin pisar la investigación, costos ni verificaciones manuales.
+  const partial={product:{asin:r0.asin,marketplace:'US',condition:'NEW',brand:'MI MARCA'},
+    market:{buyBox:'VARIABLE',salesEstimatedMonthly:50,source:'MANUAL',checkedAt:'2026-01-01T00:00:00Z'},
+    costs:{checkout:{displayedUnit:12.99}},verification:{productMatch:{status:'MATCH CONFIRMADO'}}};
+  const fusionStore={active:partial,catalog:{},inputs:{p_precio:'',p_ref:'',p_fba:'',p_cogs:'12.99',p_flete:'0',p_unid:'3',p_presu:'300',p_plan:'pro'}};
+  const fusionBefore=clone(fusionStore),fusion=SB.plan(fusionStore,parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.deepEqual(fusionStore,fusionBefore,'la fusión se planifica sin escribir');
+  assert.equal(fusion.active.product.upcEan,r0.gtin);assert.equal(fusion.active.product.brand,'MI MARCA');
+  assert.equal(fusion.active.market.bsrCurrent,r0.bsrCurrent);assert.equal(fusion.active.market.buyBox,'VARIABLE');
+  assert.equal(fusion.active.market.salesEstimatedMonthly,50);assert.equal(fusion.active.market.source,'MIXTA');
+  assert.equal(fusion.active.market.checkedAt,partial.market.checkedAt,'importar BSR no rejuvenece los otros datos');
+  assert.deepEqual(fusion.active.costs,partial.costs);assert.deepEqual(fusion.active.verification,partial.verification);
+  assert.equal(fusion.inputs.p_precio,String(r0.salePrice));assert.equal(fusion.inputs.p_ref,c.inputs.p_ref);assert.equal(fusion.inputs.p_fba,c.inputs.p_fba);
+  for(const k of ['p_cogs','p_flete','p_unid','p_presu','p_plan'])assert.equal(fusion.inputs[k],fusionStore.inputs[k],k+' no cambia');
+  assert.equal(fusion.catalog[r0.asin],undefined,'no se duplica el activo');
+  const fusionAgain=SB.plan({active:fusion.active,catalog:fusion.catalog,inputs:fusion.inputs},parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.equal(fusionAgain.results[0].action,'SIN CAMBIOS');assert.equal(fusionAgain.inputs,null);
+  const differingPrice=SB.plan({...fusionStore,inputs:{p_precio:'99.99',p_ref:'',p_fba:''}},parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.equal(differingPrice.inputs,null,'no usar comisiones del Scanner con un precio manual distinto');
+  assert(!SB.completionStatus(fusion.active,fusion.inputs).includes('Ventas estimadas / mes'));
+  assert(SB.completionStatus(fusion.active,fusion.inputs).includes('Estacionalidad'));
+  assert(!SB.completionStatus({market:{salesEstimatedMonthly:0,sellersFbaCurrent:0}},{}).includes('Ventas estimadas / mes'),'cero explícito no es ausencia');
+  const otherMarket=SB.plan({...fusionStore,active:{product:{asin:r0.asin,marketplace:'CA',condition:'NEW'}}},parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.equal(otherMarket.results[0].action,'RECHAZADO');assert.equal(otherMarket.active,null);assert.equal(otherMarket.inputs,null);
+  const otherCondition=SB.plan({...fusionStore,active:{product:{asin:r0.asin,marketplace:'US',condition:'USED'}}},parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.equal(otherCondition.results[0].action,'RECHAZADO');
+  const snapshots={[CAT]:JSON.stringify({prev:1}),[KEY]:JSON.stringify(partial),fba_v2:JSON.stringify(fusionStore.inputs),[OPS]:'[]',[PLAN]:'[]'};
+  const failInputs=memLS(snapshots,k=>k==='fba_v2');assert.equal(SB.apply(failInputs,fusion).ok,false);
+  assert.deepEqual(failInputs.dump(),snapshots,'fallar la tercera escritura restaura estado, catálogo e inputs');
+  const catalogFusion=SB.plan({active:{},inputs:{},catalog:{[r0.asin]:{state:partial,inputs:fusionStore.inputs}}},parsed,[r0.asin],{...MINE,fillMissing:true});
+  assert.equal(catalogFusion.catalog[r0.asin].inputs.p_precio,String(r0.salePrice));assert.equal(catalogFusion.active,null);
+
   // Contrato antiguo v1: legible, sin inventar frescura ni FBA
   const legacy=SB.parse(txt({schema:'amazon-sourcing-scanner-prospect-v1',prospect:{asin:'b0legacy01',upcEan:'012345678905',marketplace:'US',priceCurrent:24.99,eligibility:{status:'AUTORIZADO'}}}));
   assert.equal(legacy.kind,'legacy-v1');const lr=legacy.records[0];assert.equal(lr.ok,true);assert.equal(lr.data.fbaStatus,'NOT_VERIFIED');assert.equal(lr.expired,true);
@@ -168,6 +200,9 @@ async function page(){
     let {w,nav}=await mount(initial());
     assert(w.SCANNER_BRIDGE&&w.document.getElementById('data-tools'),'tarjeta de datos y puente cargados');
     assert.match(w.document.getElementById('data-scanner-import').textContent,/Importar prospectos del Scanner/);
+    assert.equal(w.document.getElementById('data-scanner-import-product').closest('#p-prod').id,'p-prod');
+    let fileClicks=0;w.document.getElementById('data-scanner-file').addEventListener('click',e=>{e.preventDefault();fileClicks++});
+    w.document.getElementById('data-scanner-import-product').click();assert.equal(fileClicks,1,'el botón visible abre el selector');
     const host=w.document.getElementById('data-tools'),before=all(w);
 
     // 1 y 11. Vista previa con varios prospectos y un registro malicioso: no escribe nada, no ejecuta HTML
@@ -213,6 +248,9 @@ async function page(){
     const ev=w.document.getElementById('sb-evidence');assert(ev,'tarjeta Dato Scanner');
     assert.match(ev.textContent,/FBA AUTORIZADO/);assert.match(ev.textContent,/Amazon Retail: NO VERIFICADO/);assert.match(ev.textContent,/estimado SP-API/);
     assert.equal(ev.querySelectorAll('img').length,0);
+    assert.match(ev.querySelector('#sb-pending').textContent,/Ventas estimadas.*Buy Box.*Estacionalidad/);
+    const salesInput=w.document.getElementById('jev_sales_month');salesInput.value='50';salesInput.dispatchEvent(new w.Event('input',{bubbles:true}));await wait(100);
+    assert(!w.document.querySelector('#sb-pending .note').textContent.includes('Ventas estimadas / mes'),'los pendientes se actualizan al completar la ficha');
     const fin=w.MOTOR_SCORING_ENGINE.final;assert.notEqual(fin.decision,'COMPRAR PILOTO');assert.notEqual(fin.decision,'REPONER');
     assert.match(fin.reason,/match|Match|costo|Costo|incomplet|Falta/,'sin match manual ni costos no hay recomendación');
     w.close();
@@ -231,6 +269,21 @@ async function page(){
     ({w}=await mount(initial()));assert.equal(w.document.getElementById('sb-evidence'),null);
     assert.equal(w.MOTOR_SCORING_ENGINE.final.decision,'ESPERAR');assert.match(w.MOTOR_SCORING_ENGINE.final.reason,/FBA/,'FBA obligatorio también para productos manuales');w.close();
 
+    // Archivo → botón del calculador → vista previa → fusionar el activo → recargar con valores persistidos.
+    const sameAsin=initial(),manual=JSON.parse(sameAsin[KEY]);manual.product.asin='B0FAKE0003';manual.market={salesEstimatedMonthly:50,buyBox:'VARIABLE'};
+    sameAsin[KEY]=JSON.stringify(manual);const emptyPrice=JSON.parse(sameAsin.fba_v2);emptyPrice.p_precio='';emptyPrice.p_ref='';emptyPrice.p_fba='';sameAsin.fba_v2=JSON.stringify(emptyPrice);
+    ({w}=await mount(sameAsin));const preFusion=all(w),file=new w.File([txt(fresh(REAL))],'scanner.json',{type:'application/json'});
+    w.CALCULADOR_DATA_TOOLS.importScannerFile(file);await wait(100);
+    assert(w.document.querySelector('#scanner-import-panel #sb-preview'),'vista previa dentro de Análisis de producto');
+    assert.deepEqual(all(w),preFusion,'leer no escribe');
+    for(const cb of w.document.querySelectorAll('.sb-pick'))cb.checked=cb.value==='B0FAKE0003';
+    w.document.getElementById('sb-confirm').click();await wait(30);
+    const fused=all(w),fusedState=JSON.parse(fused[KEY]),fusedInputs=JSON.parse(fused.fba_v2);
+    assert.equal(fusedState.market.salesEstimatedMonthly,50);assert.equal(fusedState.market.buyBox,'VARIABLE');
+    assert.equal(fusedState.market.bsrCurrent,r0ForPage());assert.equal(fusedInputs.p_precio,'16.99');assert.equal(fusedInputs.p_cogs,'9');
+    assert.equal(fused[OPS],preFusion[OPS]);assert.equal(fused[PLAN],preFusion[PLAN]);w.close();
+    ({w}=await mount(fused));assert.equal(w.document.getElementById('p_precio').value,'16.99');assert.equal(w.document.getElementById('jev_sales_month').value,'50');w.close();
+
     // Falla de cuota al importar: nada cambia
     ({w}=await mount(initial()));const h2=w.document.getElementById('data-tools'),b2=all(w);
     const realSet=w.Storage.prototype.setItem;w.Storage.prototype.setItem=function(k,v){if(k===CAT)throw new w.DOMException('full','QuotaExceededError');return realSet.call(this,k,v)};
@@ -238,6 +291,8 @@ async function page(){
     w.Storage.prototype.setItem=realSet;assert.deepEqual(all(w),b2);assert.match(w.document.getElementById('sb-results').textContent,/No se guardó nada/);w.close();
   }finally{wins.forEach(x=>{try{x.close()}catch{}});server.close()}
 }
+
+function r0ForPage(){return REAL.prospects.find(p=>p.asin==='B0FAKE0003').bsr_current}
 
 (async()=>{core();await page();
   console.log('PASS: real v2.3 export (3 prospects); GTIN zeros; listing/FBA separated; conservative price ≠ cost; fees USD→% tested; unknowns stay unknown; no fabricated dates; FBA gate (restricted/unverified/expired); preview without writes; select subset; only catalog written; active/operations/capital untouched; reimport without duplicates; manual analysis preserved; open via existing ASIN switch; XSS/formula-safe; invalid/huge/malformed files rejected; storage failure rollback; legacy v1 read safely.');

@@ -1,6 +1,6 @@
 # Puente Scanner → Calculador · contrato JSON v2.3
 
-**Estado:** rama `feature/scanner-json-v23-bridge` (sobre `feature/tema-scanner`). Sin fusionar.
+**Estado actual:** integrado en `feature/jev-v1`. Mejora de fusión manual del 26-11-2026, solo en el Calculador; el Scanner y su exportador no se modifican.
 **Fuente de verdad del formato:** `app/export/json_export.py` del Scanner (`338f6e8`).
 **Fixture de prueba:** `tests/fixtures/scanner-v23-export-real-3.json`, generado por el exportador real del Scanner con Amazon simulado (ASIN `B0FAKE…`, datos ficticios).
 
@@ -10,7 +10,7 @@
 |---|---|
 | Lee el JSON v2.3 del Scanner (1 o varios prospectos) y el formato antiguo v1 | No compra, no registra compras, no publica, no toca operaciones, capital ni gastos |
 | Valida todo y muestra una **vista previa** sin escribir nada | No reemplaza el producto activo |
-| Agrega los seleccionados al catálogo local como **CANDIDATOS** | No carga costos de la tienda como costos reales |
+| Agrega los seleccionados al catálogo local como **CANDIDATOS** y completa vacíos de los existentes con la opción visible | No carga costos de la tienda como costos reales |
 | Guarda la evidencia del Scanner con sus **fechas originales** | No inventa fechas, ventas, Buy Box, vendedores ni histórico |
 | Separa **permiso para publicar** y **FBA** | No marca como verificado tu match, marca ni autenticidad |
 | Aporta la evidencia FBA del Scanner a la puerta FBA obligatoria | No reemplaza una verificación manual más reciente |
@@ -68,13 +68,16 @@ Vive en `fba-verification.js` y aplica a **todos** los productos: manuales, del 
 ## 5. Escritura y recuperación
 
 - La vista previa no escribe nada.
-- Importar escribe **una** clave: `motor_scoring_asin_v1`. Si un ASIN es el producto activo, además actualiza solo su evidencia en `jev_v1` y recarga.
+- Importar nuevos candidatos escribe `motor_scoring_asin_v1`. Si el ASIN ya existe, la opción **Completar también campos vacíos** combina los datos disponibles con la ficha guardada, conservando todos los valores ya cargados.
+- Para el producto activo se escribe `jev_v1` y, solo si cambia algún input financiero vacío, `fba_v2`; después se recarga para hidratar todos los módulos. El precio, las comisiones y el BSR viajan con el mismo ASIN, marketplace y condición. Si estos últimos no coinciden, se rechaza la fusión.
 - Si una escritura falla (cuota), se restaura lo que alcanzó a escribirse y se avisa «No se guardó nada». Con varias claves de `localStorage` no hay transacción real: el respaldo del navegador sigue siendo la red de seguridad.
-- Reimportar el mismo archivo: «SIN CAMBIOS». Un ASIN que ya está en tu catálogo conserva su análisis, costos, verificación e inputs; solo cambia la evidencia del Scanner.
+- Reimportar el mismo archivo: «SIN CAMBIOS» si no hay vacíos que completar. Un ASIN ya guardado conserva sus valores, costos y verificaciones manuales. Si el precio manual difiere del usado para estimar las comisiones del Scanner, esas comisiones no se trasladan.
 
 ## 6. Uso
 
-Scanner → Prospect Queue → **Exportar JSON** → Calculador → Resumen de compras → **Importar prospectos del Scanner** → vista previa → seleccionar → **Importar seleccionados** → **Abrir en el Calculador** → completar costos reales y verificaciones → Seller Central → decisión.
+Scanner → Prospect Queue → **Exportar JSON** → Calculador → **Análisis de producto** → **Importar datos del Scanner** → seleccionar el archivo → vista previa → seleccionar productos → **Importar seleccionados** → **Abrir en el Calculador** si es otro ASIN → completar los pendientes en esa misma ficha.
+
+El acceso anterior en «Resumen de compras» sigue disponible. La tarjeta de evidencia muestra una lista de identificación y mercado por completar, que se actualiza al editar la ficha. Es una lista de trabajo, no una puerta nueva del motor ni una declaración de que los campos cargados estén verificados.
 
 ## 7. Vuelta atrás
 
@@ -87,3 +90,11 @@ Scanner → Prospect Queue → **Exportar JSON** → Calculador → Resumen de c
 - La vigencia de FBA y del permiso usa `expires_at` del prospecto (≤ 72 h).
 - La ganancia del Scanner usa logística supuesta (US$1,50) e impuesto supuesto: no reemplaza los costos del prep center.
 - Pack/variante: el match EXACT del Scanner no sustituye tu verificación en «Marca y fuente».
+
+## 9. Fusión de datos del Scanner y de investigación manual (26-11-2026)
+
+- **Problema:** copiar dato a dato y perder información al alternar entre las dos herramientas.
+- **Datos:** el JSON actual aporta ASIN, UPC/EAN cuando existe, precio de venta, BSR puntual y estimaciones de comisiones; los permisos conservan sus reglas de procedencia. Marca y categoría solo están disponibles en el formato legado. El resto se completa manualmente en el Calculador.
+- **Decisión:** no cambia reglas ni umbrales del Motor Scoring o JEV; solo alimenta los campos existentes y muestra pendientes. No estima ventas, tendencia ni Buy Box a partir de un BSR.
+- **Riesgo de dato incorrecto:** vista previa antes de guardar, sin sobrescribir valores cargados, sin mezclar marketplaces/condiciones, con fechas originales y restauración de todas las escrituras si falla el guardado. Los costos y logística supuestos se mantienen como referencia, no como costos reales.
+- **MVP:** reutiliza el exportador del Scanner y el importador existentes. No se añade API, acceso al PC, servicio, base de datos ni cambio en el Scanner.
