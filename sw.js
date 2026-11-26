@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261126-scanner-fusion-75";
+var CACHE = "fba-calc-motor-scoring-v1-20261126-closed-operation-delete-76";
 var ASSETS = [
   "./",
   "./index.html",
@@ -10,7 +10,7 @@ var ASSETS = [
   "./jev-phase5-rotation-risk.js",
   "./jev-phase6-engine.js",
   "./operations-v1.js",
-  "./operations-v1.js?v=58",
+  "./operations-v1.js?v=59",
   "./jev-financial-sync.js?v=62",
   "./jev-observer-contract.js",
   "./jev-observer-adapter.js",

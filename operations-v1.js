@@ -270,9 +270,10 @@ function editPurchaseForm(id){
 
 function deleteOperation(id){
  var ops=load(),o=ops.filter(function(x){return x.id===id})[0];if(!o)return;
- if(o.status!=="ABIERTA"){alert("Solo se pueden eliminar operaciones abiertas desde este control.");return}
- if(!confirm("¿Eliminar definitivamente "+id+" del historial local? Esta acción no se puede deshacer."))return;
- save(ops.filter(function(x){return x.id!==id}));render(true)
+ if(o.status!=="ABIERTA"&&o.status!=="CERRADA"){alert("Solo se pueden eliminar compras abiertas o cerradas desde este control.");return}
+ var warning=o.status==="CERRADA"?" Sus resultados dejarán de contar en los totales y el capital.":"";
+ if(!confirm("¿Eliminar definitivamente "+id+" del historial local?"+warning+" Esta acción no se puede deshacer."))return;
+ if(!save(ops.filter(function(x){return x.id!==id}))){alert("No se pudo eliminar la operación. El registro se conserva; revisa el almacenamiento del navegador.");return}render(true)
 }
 
 function closeForm(id){
@@ -320,6 +321,7 @@ function operationRowHtml(o){
    (ov?'<div class="ops-override"><b>OVERRIDE MANUAL</b><br>Recomendación Motor Scoring: '+esc(ov.recommendedUnits)+' u · Compra registrada: '+esc(ov.actualUnits)+' u.</div>':'')+
    (o.status==="CERRADA"?'<br><b>RESULTADO REAL:</b> facturación '+money(realSales(a))+' · costos reales <span class="ops-actual-costs">'+money(actualCosts)+'</span> (<span class="ops-actual-cost-share">'+pct(costShare(actualSales,actualCosts))+'</span> de la facturación) · beneficio '+money(a.profit)+' · ROI '+pct(a.roi)+' · margen '+pct(a.margin)+' · DTC '+Math.round(a.daysToCash)+' días · devoluciones '+a.returns+'<br><span class="ops-muted">Costos reales = facturación − beneficio neto registrado.</span><br><span class="ops-muted">DESVIACIÓN'+(a.capitalSettled?' vs estimación del lote':'')+': precio '+money(v.price)+' · ROI '+pct(v.roi)+' · margen '+pct(v.margin)+' · '+(a.capitalSettled?'ganancia '+money(v.profit)+' · ':'')+'DTC '+(v.daysToCash==null?"—":(v.daysToCash>0?"+":"")+Math.round(v.daysToCash)+" días")+'</span>':
     (o.status==="ABIERTA"?'<div class="ops-actions"><button class="ops-btn ops-summary-btn" data-id="'+esc(o.id)+'">Ver resumen del lote</button><button class="ops-btn ops-close-btn" data-id="'+esc(o.id)+'">Registrar resultado real</button><button class="ops-btn ops-edit-btn" data-id="'+esc(o.id)+'">Editar compra</button><button class="ops-btn ops-delete-btn ops-danger" data-id="'+esc(o.id)+'">Eliminar operación</button></div>':''))+
+   (o.status==="CERRADA"?'<div class="ops-actions"><button class="ops-btn ops-delete-btn ops-danger" data-id="'+esc(o.id)+'">Eliminar operación</button></div>':'')+
    '<br><span class="ops-muted">Financial '+(q.financialScore==null?"—":q.financialScore)+' · Rotation '+(q.rotationScore==null?"—":q.rotationScore)+' · Market '+(q.marketScore==null?"—":q.marketScore)+' · Risk '+(q.riskScore==null?"—":q.riskScore)+' · Confidence '+(q.dataConfidence==null?"—":q.dataConfidence)+'</span></div>'
 }
 
