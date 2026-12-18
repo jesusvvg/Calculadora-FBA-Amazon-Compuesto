@@ -63,7 +63,7 @@
       try{if(previousInputs===null)localStorage.removeItem("fba_v2");else localStorage.setItem("fba_v2",previousInputs);if(previous===null)localStorage.removeItem(KEY);else localStorage.setItem(KEY,previous)}catch(restoreError){}
       $("jev_asin").value=activeAsin;alert("No se pudo cargar el otro ASIN. Se conserva el producto actual.");return;
     }
-    state=loadState();activeAsin=asin;window.location.reload();
+    state=loadState();activeAsin=asin;if(window.CALCULADOR_DISK)window.CALCULADOR_DISK.flush();window.location.reload();
   }
 
   function loadState(){
