@@ -19,6 +19,7 @@ function save(x){
   try{localStorage.setItem(JOURNAL_KEY,raw);localStorage.setItem(KEY,raw)}
   catch(e){try{if(oldJournal===null)localStorage.removeItem(JOURNAL_KEY);else localStorage.setItem(JOURNAL_KEY,oldJournal)}catch(rollbackError){}return false}
  }catch(e){return false}
+ if(window.CALCULADOR_DISK)window.CALCULADOR_DISK.flush();
  window.dispatchEvent(new Event("motor-scoring-operations-changed"));return true
 }
 function esc(x){return String(x==null?"":x).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}

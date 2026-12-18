@@ -1,7 +1,8 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261217-persistencia-77";
+var CACHE = "fba-calc-motor-scoring-v1-20261217-sqlite-78";
 var ASSETS = [
   "./",
   "./index.html",
+  "./disk-persistence.js",
   "./amazon-plan-expenses.js?v=65",
   "./jev-v1.js",
   "./jev-phase2.js",

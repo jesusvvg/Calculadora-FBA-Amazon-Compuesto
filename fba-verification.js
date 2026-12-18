@@ -113,6 +113,7 @@
       var rec = makeRecord({ status: status, asin: asin, marketplace: mk || "US", condition: cond || "NEW", source: "MANUAL",
         checkedAt: status === "NOT_VERIFIED" ? null : new Date().toISOString(), note: note });
       if (!save(win, rec)) { win.alert("No se pudo guardar. No cambió nada."); return; }
+      if(win.CALCULADOR_DISK)win.CALCULADOR_DISK.flush();
       win.location.reload();   // recarga para que ningún módulo con estado antiguo pise el registro
     });
     return true;
