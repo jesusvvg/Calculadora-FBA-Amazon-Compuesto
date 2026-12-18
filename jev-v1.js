@@ -32,17 +32,19 @@
   function cloneDefault(){ return JSON.parse(JSON.stringify(DEFAULT_STATE)); }
   function $(id){ return document.getElementById(id); }
 
-  function readCatalog(){try{var x=JSON.parse(localStorage.getItem(CATALOG_KEY)||"{}");return x&&typeof x==="object"?x:{}}catch(e){return {}}}
+  function readCatalog(){var x=JSON.parse(localStorage.getItem(CATALOG_KEY)||"{}");if(!x||typeof x!=="object"||Array.isArray(x))throw new Error("Catálogo ilegible");return x}
   function writeCatalog(x){try{localStorage.setItem(CATALOG_KEY,JSON.stringify(x));return true}catch(e){return false}}
   function normalizeAsin(v){return String(v||"").trim().toUpperCase()}
   // Product inputs travel with the ASIN; account capital and payment settings stay shared.
   var GLOBAL_INPUTS=["p_presu","p_plan","c_corte1","c_corte2","c_banco"];
+  var CYCLE_INPUTS=["c_compra","c_activ","c_venta","c_envio"];
   function financialInputs(){var values={};(window.IDS||[]).forEach(function(id){var field=$(id);if(field)values[id]=field.value});return values}
-  function archiveActive(){var asin=normalizeAsin(activeAsin||state.product.asin);if(!asin)return true;try{var current=JSON.parse(localStorage.getItem(KEY)||"{}")||{};current.product=current.product||{};current.product.asin=asin;var cat=readCatalog();cat[asin]={asin:asin,updatedAt:new Date().toISOString(),state:current,inputs:financialInputs()};return writeCatalog(cat)}catch(e){return false}}
+  function archiveActive(force){var asin=normalizeAsin(activeAsin||state.product.asin);if(!asin)return true;try{var current=JSON.parse(localStorage.getItem(KEY)||"{}")||{};current.product=current.product||{};current.product.asin=asin;var cat=readCatalog(),inputs=financialInputs(),record=cat[asin];if(!force&&record&&JSON.stringify(record.state)===JSON.stringify(current)&&JSON.stringify(record.inputs)===JSON.stringify(inputs))return true;cat[asin]={asin:asin,updatedAt:new Date().toISOString(),state:current,inputs:inputs};return writeCatalog(cat)}catch(e){return false}}
   function switchAsin(asin){
     asin=normalizeAsin(asin);
     if(!asin||asin===activeAsin){$("jev_asin").value=activeAsin;return}
-    if(!archiveActive()){ $("jev_asin").value=activeAsin;alert("No se pudo guardar el producto actual. No se cambió de ASIN.");return }
+    if(window.inputStorageBlocked){$("jev_asin").value=activeAsin;alert("No se puede cambiar de ASIN mientras los datos guardados no se puedan leer.");return}
+    if(!archiveActive(true)){ $("jev_asin").value=activeAsin;alert("No se pudo guardar el producto actual. No se cambió de ASIN.");return }
     var previous=localStorage.getItem(KEY),previousInputs=localStorage.getItem("fba_v2"),current;
     try{
       current=JSON.parse(previous||"{}");
@@ -52,6 +54,7 @@
       var inputs=Object.assign({},window.DEF||{}),shared=financialInputs();
       // Old catalog records have no input snapshot; never borrow the preceding ASIN's price.
       inputs.p_precio="";inputs.p_cogs="";inputs.p_flete="";inputs.p_unid="1";
+      if(!rec)CYCLE_INPUTS.forEach(function(id){if(shared[id]!==undefined)inputs[id]=shared[id]});
       if(rec&&rec.inputs)Object.keys(inputs).forEach(function(id){if(GLOBAL_INPUTS.indexOf(id)<0&&rec.inputs[id]!==undefined)inputs[id]=rec.inputs[id]});
       GLOBAL_INPUTS.forEach(function(id){if(shared[id]!==undefined)inputs[id]=shared[id]});
       localStorage.setItem("fba_v2",JSON.stringify(inputs));
@@ -297,8 +300,15 @@
     buildGateUI();
     hydrateFields();
     activeAsin=normalizeAsin(state.product.asin);
-    archiveActive();
+    // Initial rendering must never replace an existing catalog snapshot with defaults.
     bindFields();
+    function archiveUserEdit(e){
+      var id=e.target&&e.target.id;
+      if(!id||id==="jev_asin"||id.indexOf("jev_observer_")===0||((window.IDS||[]).indexOf(id)<0&&id.indexOf("jev_")!==0))return;
+      if(activeAsin&&!window.inputStorageBlocked&&!archiveActive()&&typeof window.storageWarning==="function")window.storageWarning("No se pudo actualizar el catálogo de productos. Conserva un respaldo antes de recargar.");
+    }
+    document.addEventListener("change",archiveUserEdit);
+    document.addEventListener("input",archiveUserEdit);
     renderEligibility();
     observeFinancialOutput();
     loadFinancialSync();
