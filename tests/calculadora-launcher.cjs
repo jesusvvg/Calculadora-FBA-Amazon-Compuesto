@@ -18,7 +18,7 @@ function git(root, ...args) {
 }
 function run(root, action) {
   return new Promise((resolve,reject) => {
-    const env = { ...process.env, CALCULADOR_DATA_DIR:path.join(root,'.calculator-data') };
+    const env = { ...process.env, CALCULADOR_DATA_DIR:path.join(root,'.calculator-data'), CALCULADOR_ONEDRIVE_DISABLED:'1' };
     for (const key of ['PORT','JEV_PUBLIC_ORIGIN','JEV_ENABLED','TYPESAFE_API_KEY','JEV_ACCESS_TOKEN']) delete env[key];
     const child = spawn(process.execPath, [path.join(root,'scripts/calculadora-launcher.cjs'),action,'--no-browser'], { cwd:os.tmpdir(),env });
     let out = '', err = '';
@@ -31,7 +31,7 @@ function run(root, action) {
 async function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'calc space '));
   fs.mkdirSync(path.join(root,'scripts')); fs.mkdirSync(path.join(root,'server'));
-  for (const p of ['scripts/calculadora-launcher.cjs','server/jev-server.cjs','server/calculator-storage.cjs','jev-observer-contract.js','index.html','.gitignore'])
+  for (const p of ['scripts/calculadora-launcher.cjs','server/jev-server.cjs','server/calculator-storage.cjs','server/onedrive-backup.cjs','jev-observer-contract.js','index.html','.gitignore'])
     fs.copyFileSync(path.join(SOURCE,p),path.join(root,p));
   const port = await freePort();
   fs.writeFileSync(path.join(root,'server/.env'),'PORT=' + port + '\nJEV_ENABLED=0\nTYPESAFE_API_KEY=TEST_SECRET_NOT_TO_PRINT\n');

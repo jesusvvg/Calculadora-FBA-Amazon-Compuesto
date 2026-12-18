@@ -36,7 +36,7 @@ function canonical(storage) {
   if(Buffer.byteLength(body)>MAX_BYTES)throw invalid();
   return body;
 }
-function openStore(directory) {
+function openStore(directory,options={}) {
   const {DatabaseSync}=require('node:sqlite');
   fs.mkdirSync(directory,{recursive:true,mode:0o700});
   const file=path.join(directory,'calculadora.sqlite');
@@ -52,14 +52,25 @@ function openStore(directory) {
         current_revision INTEGER NOT NULL, fingerprint TEXT NOT NULL UNIQUE, data TEXT NOT NULL);`);
   }catch(e){db.close();throw e;}
   const latest=db.prepare('SELECT revision,saved_at,data FROM revisions ORDER BY revision DESC LIMIT 1');
-  function current() {
+  const mirror=options.oneDrive?require('./onedrive-backup.cjs').createMirror(directory,options.mirrorOptions):null;
+  function readCurrent() {
     const row=latest.get();
     return row?{revision:row.revision,savedAt:row.saved_at,storage:JSON.parse(row.data)}:{revision:0,savedAt:null,storage:{}};
   }
-  function makeBackup(revision,critical) {
+  let mirrorStatus=null;
+  function syncMirror(record){mirrorStatus=mirror.sync(record);return mirrorStatus}
+  function current() {
+    const record=readCurrent();
+    if(mirror){
+      if(record.revision)try{makeBackup(record.revision,true)}catch{}
+      record.oneDrive=syncMirror(record);
+    }
+    return record;
+  }
+  function makeBackup(revision,critical,suffix="") {
     const day=new Date().toISOString().slice(0,10), dir=path.join(directory,'backups');
     fs.mkdirSync(dir,{recursive:true,mode:0o700});
-    const target=path.join(dir,'calculadora-'+day+(critical?'-r'+revision:'')+'.sqlite');
+    const target=path.join(dir,'calculadora-'+day+(critical?'-r'+revision:'')+suffix+'.sqlite');
     if(fs.existsSync(target))return true;
     const temp=target+'.tmp-'+process.pid;
     try{
@@ -81,7 +92,7 @@ function openStore(directory) {
         // Never erase a database via an empty browser or stale revision. Retain the divergent copy.
         const hash=createHash('sha256').update(String(envelope.baseRevision)+':'+String(rev)+':'+data).digest('hex');
         db.prepare('INSERT OR IGNORE INTO conflicts(saved_at,base_revision,current_revision,fingerprint,data) VALUES(?,?,?,?,?)').run(stamp,envelope.baseRevision,rev,hash,data);
-        outcome={conflict:true,revision:rev,archived:true};
+        outcome={conflict:true,revision:rev,archived:true,archiveId:db.prepare('SELECT id FROM conflicts WHERE fingerprint=?').get(hash).id};
       }else{
         const old=before?JSON.parse(before.data):{}, next=JSON.parse(data);
         const protectedRevision=!before||CRITICAL.some(k=>old[k]!==next[k]);
@@ -94,6 +105,10 @@ function openStore(directory) {
     }catch(e){try{db.exec('ROLLBACK')}catch{}throw e;}
     if(!outcome.conflict&&outcome.revision>0){
       try{outcome.backup=makeBackup(outcome.revision,outcome.critical)}catch{outcome.backup=false;}
+    }
+    if(mirror){
+      if(outcome.conflict&&outcome.revision>0)try{makeBackup(outcome.revision,true,'-conflicto-'+outcome.archiveId)}catch{}
+      outcome.oneDrive=syncMirror(readCurrent());
     }
     return outcome;
   }
@@ -109,6 +124,11 @@ function openStore(directory) {
     const row=db.prepare('SELECT id,saved_at,data FROM conflicts WHERE id=?').get(id);
     return row?{id:row.id,savedAt:row.saved_at,storage:JSON.parse(row.data)}:null;
   }
-  return {current,save,revision,listRecovery,conflict,close:()=>db.close(),file};
+  // A missing sync folder is retried without blocking ordinary local saving.
+  const timer=mirror?setInterval(()=>{try{
+    if(!mirrorStatus||['unavailable','error'].includes(mirrorStatus.state))syncMirror(readCurrent());
+  }catch{}},30000):null;
+  timer?.unref();
+  return {current,save,revision,listRecovery,conflict,close:()=>{if(timer)clearInterval(timer);db.close()},file};
 }
 module.exports={openStore,defaultDataDir,MAX_BYTES,KEYS};
