@@ -417,6 +417,56 @@ function checkTabs(w){
     assert.equal(w.AMAZON_CAPITAL_BALANCE().committed,0);
     assert.equal(w.AMAZON_CAPITAL_BALANCE().available,200);
     }
+    // Regression: documented actual freight is corrected without changing historical prediction.
+    {
+      const pilot=lot('OP-COST-EDIT',3,45.66),other=lot('OP-OTHER',1,19);
+      const asin='B0EDIT0001';
+      pilot.product={asin,marketplace:'US'};
+      pilot.prediction.units=3;pilot.prediction.investment=45.66;
+      pilot.prediction.costModel={currency:'USD',rate:1,displayedUnit:22.99,discountUnit:10,taxUnit:0,supplierToPrepLot:0,prepUnit:0,otherPrepLot:0,prepToAmazonLot:6.69};
+      pilot.purchase.summary={...pilot.purchase.summary,checkout:12.99,supplier:0,prepUnit:0,other:0,prepAmazon:6.69,fixedLot:6.69,total:45.66};
+      const seed=initial();delete seed[SELECTED];
+      seed[KEY]=JSON.stringify([pilot,other]);
+      seed.jev_v1=JSON.stringify({product:{asin,marketplace:'US',condition:'NEW'},capital:{reserveTarget:100},costs:{checkout:{displayedUnit:22.99,discountUnit:10,taxUnit:0,supplierToPrepLot:8.99},prep:{prepUnit:0,otherPrepLot:0,prepToAmazonLot:6.69}},returns:{returnRateExpected:5,resellablePct:50,removalCostUnit:2.27,prepReturnCostUnit:2.60,resendCostUnit:10.79}});
+      seed.fba_v2=JSON.stringify({p_presu:'300',p_unid:'3',p_precio:'35.69',p_ref:'12',p_fba:'6.37',p_moneda:'USD',p_tc:'1',p_almac:'0.18',p_ppc:'0',c_venta:'14'});
+      seed['unrelated-test-data']='preserve';
+      w.close();({w,alerts}=await mount(seed));
+      const before=clone(operations(w)),edit=()=>w.document.querySelector('.ops-edit-btn[data-id="OP-COST-EDIT"]').click();
+      edit();
+      assert.equal(w.document.getElementById('op-edit-investment').value,'45.66');
+      assert.equal(w.document.getElementById('op-edit-investment').readOnly,true);
+      assert.equal(w.document.getElementById('op-edit-supplier').value,'0');
+      w.document.getElementById('op-edit-use-current').click();
+      assert.equal(w.document.getElementById('op-edit-supplier').value,'8.99');
+      assert.equal(w.document.getElementById('op-edit-investment').value,'54.65');
+      assert(w.document.getElementById('op-edit-breakdown').textContent.includes('Flete proveedor → Prep · lote$8.99'));
+      input(w,'op-edit-units',4);
+      assert.equal(w.document.getElementById('op-edit-investment').value,'67.64','fixed costs are counted once even when quantity changes');
+      input(w,'op-edit-units',3);input(w,'op-edit-supplier','');
+      w.document.getElementById('op-edit-confirm').click();assert.match(alerts.pop(),/Completa todos/);
+      assert.deepEqual(operations(w),before);
+      input(w,'op-edit-supplier',8.99);w.document.getElementById('op-edit-cancel').click();
+      assert.deepEqual(operations(w),before,'cancelling cost corrections never saves');
+      edit();input(w,'op-edit-supplier',8.99);
+      w.document.getElementById('op-edit-confirm').click();await wait(250);
+      const updated=operations(w)[0];assert.equal(updated.purchase.investment,54.65);
+      assert.deepEqual(updated.prediction,before[0].prediction);
+      assert.deepEqual(operations(w)[1],before[1]);
+      assert.equal(updated.purchase.costBreakdown.supplierToPrepLotUSD,8.99);
+      assert.equal(updated.purchase.costBreakdown.total,54.65);
+      assert.equal(updated.purchase.summary.supplier,8.99);
+      assert.equal(updated.purchase.summary.total,54.65);
+      assert.equal(updated.purchase.editHistory[0].investment,45.66);
+      assert.deepEqual(updated.purchase.editHistory[0].summary,before[0].purchase.summary);
+      assert.equal(w.AMAZON_CAPITAL_BALANCE().available,126.35);
+      assert(w.document.querySelector('[data-operation-id="OP-COST-EDIT"] .ops-lot-details').textContent.includes('Flete proveedor → Prep · lote$8.99'));
+      assert.equal(w.localStorage.getItem('unrelated-test-data'),'preserve');
+      const after=storage(w);w.close();({w,alerts}=await mount(after));
+      assert.deepEqual(operations(w)[0],updated,'actual costs and frozen prediction survive reload');
+      assert.equal(w.AMAZON_CAPITAL_BALANCE().available,126.35);
+      edit();assert.equal(w.document.getElementById('op-edit-supplier').value,'8.99');w.document.getElementById('op-edit-cancel').click();
+      console.log('PASS: edit actual costs, single-count lot freight, immutable prediction, journal, cancel, reload and balance.');
+    }
     console.log('PASS: real full-page closure and deletion of open/closed operations; cancel and storage failure preserve records; deleting gains/losses recalculates capital and summaries; legacy and reload; untouched other lots and predictions; global separation; validation; engine self-tests.');
   } finally { windows.forEach(w=>w.close());await new Promise(resolve=>server.close(resolve)); }
 })().catch(e=>{console.error(e);process.exitCode=1;});

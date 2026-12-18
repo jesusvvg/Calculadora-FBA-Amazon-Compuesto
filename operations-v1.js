@@ -83,6 +83,29 @@ function costBreakdown(model,units){
  };
 }
 
+// Actual costs remain independent of the frozen recommendation. USD fields are net amounts.
+function modelFromActualParts(parts){
+ if(!parts)return null;
+ var a=parts.map(num);
+ if(a.length!==5||a.some(function(v){return v===null||v<0}))return null;
+ return {currency:"USD",rate:1,displayedUnit:a[0],discountUnit:0,taxUnit:0,supplierToPrepLot:a[1],prepUnit:a[2],otherPrepLot:a[3],prepToAmazonLot:a[4]};
+}
+function modelFromBreakdown(b){
+ return b?modelFromActualParts([b.productUnitUSD,b.supplierToPrepLotUSD,b.prepUnit,b.otherPrepLot,b.prepToAmazonLot]):null;
+}
+function actualCostModel(o){
+ var b=o.purchase||{},s=b.summary;
+ return b.costModel||modelFromBreakdown(b.costBreakdown)||
+ (s&&modelFromActualParts([s.checkout,s.supplier,s.prepUnit,s.other,s.prepAmazon]))||
+ (o.prediction&&o.prediction.costModel)||null;
+}
+function sameActiveProduct(o){
+ var p=readJevState().product||{},q=o.product||{};
+ return !!q.asin&&String(p.asin||"").toUpperCase()===String(q.asin).toUpperCase()&&
+ (!q.marketplace||p.marketplace===q.marketplace);
+}
+function roundMoney(n){return Math.round((Number(n)+Number.EPSILON)*100)/100}
+
 function snapshot(kind){
  var e=window.MOTOR_SCORING_ENGINE;if(!e)return null;
  var s=readJevState();
@@ -143,7 +166,9 @@ function projectedInvestment(q,units){
 }
 
 function costBreakdownHtml(q,units){
- var b=costBreakdown(q&&q.costModel,units);
+ return breakdownHtml(costBreakdown(q&&q.costModel,units));
+}
+function breakdownHtml(b){
  if(!b)return '<div class="ops-muted">Desglose no disponible para este registro anterior; se usa el cálculo compatible previo.</div>';
  return '<div class="ops-costs">'+
   '<div class="ops-muted"><b>Desglose de capital antes de vender</b> · “por unidad” se multiplica; “por lote” se suma una sola vez.</div>'+
@@ -182,7 +207,7 @@ function renderEditorFigures(units,investment){
 }
 function operationLotHtml(o){
  var b=o.purchase;if(!b)return "";
- return '<details class="ops-lot-details" data-id="'+esc(o.id)+'"><summary>Detalle financiero de este lote</summary>'+lotFiguresHtml(b.units,b.investment,b.estimate||b.summary&&b.summary.financial,b.summary)+costBreakdownHtml(o.prediction||{},b.units)+'</details>';
+ return '<details class="ops-lot-details" data-id="'+esc(o.id)+'"><summary>Detalle financiero de este lote</summary>'+lotFiguresHtml(b.units,b.investment,b.estimate||b.summary&&b.summary.financial,b.summary)+breakdownHtml(b.costBreakdown||costBreakdown(actualCostModel(o),b.units))+'</details>';
 }
 
 function previewPurchase(q,units,investment){
@@ -208,7 +233,7 @@ function freezePreview(id){
 function selectPurchase(o,summary){
  if(!o||o.status!=="ABIERTA"||!o.purchase)return;
  if(!summary)summary=o.purchase.summary;
- if(!summary){previewPurchase(o.prediction||{},o.purchase.units,o.purchase.investment);summary=freezePreview(o.id)}
+ if(!summary){previewPurchase({costModel:actualCostModel(o)},o.purchase.units,o.purchase.investment);summary=freezePreview(o.id)}
  if(!summary){alert("Faltan datos para mostrar el resumen de esta compra. Revisa su edición y el análisis.");return}
  var x={id:o.id,summary:copy(summary)};try{localStorage.setItem(SELECTED_KEY,JSON.stringify(x))}catch(e){}
  window.AMAZON_PURCHASE_PREVIEW=copy(x.summary);if(window.JEV_FINANCIAL_SYNC)window.JEV_FINANCIAL_SYNC.sync();
@@ -259,30 +284,77 @@ function purchaseForm(o){
 function editPurchaseForm(id){
  var ops=load(),o=ops.filter(function(x){return x.id===id})[0];if(!o||o.status!=="ABIERTA"||!o.purchase)return;
  var q=o.prediction||{},buy=o.purchase,host=editorHost(id);if(!host)return;
- host.innerHTML='<div class="ops-close"><b>Editar compra '+esc(id)+'</b><div class="ops-muted">La predicción del Motor Scoring no cambia. Solo corriges la compra real registrada.</div><div class="ops-grid"><label>Unidades compradas<input id="op-edit-units" type="number" min="1" step="1" value="'+esc(buy.units)+'"></label><label>Inversión real US$<input id="op-edit-investment" type="number" min="0" step="0.01" value="'+esc(Number(buy.investment).toFixed(2))+'"></label></div><div id="op-edit-breakdown"></div><div id="op-edit-warning"></div><button id="op-edit-confirm" class="ops-btn">Guardar cambios</button> <button id="op-edit-cancel" class="ops-btn">Cancelar</button></div>';
- function refreshEdit(recalculate){
-  var units=num(document.getElementById("op-edit-units").value),w=document.getElementById("op-edit-warning"),inv=document.getElementById("op-edit-investment"),bd=document.getElementById("op-edit-breakdown");
-  if(recalculate!==false&&inv&&units!=null&&units>=1){var projected=projectedInvestment(q,units);if(projected!=null&&isFinite(projected))inv.value=Number(projected).toFixed(2)}
-  if(bd)bd.innerHTML=costBreakdownHtml(q,units);
-  previewPurchase(q,units,inv&&inv.value!==""?Number(inv.value):NaN);
-  if(window.AMAZON_PURCHASE_PREVIEW){window.AMAZON_PURCHASE_PREVIEW.operationId=id;renderEditorFigures(units,Number(inv.value));if(window.JEV_FINANCIAL_SYNC)window.JEV_FINANCIAL_SYNC.sync()}
-  if(!w)return;
-  var z=overrideFor(q,units);
-  w.innerHTML=z.isOverride?'<div class="ops-override"><b>Override:</b> Motor Scoring recomendó máximo '+esc(z.recommended)+' unidad'+(z.recommended===1?'':'es')+' y estás editando la compra a '+esc(Math.round(units))+'.</div>':''
+ var original=JSON.stringify(buy),fields=[
+  ["checkout","Producto / checkout · por unidad"],
+  ["supplier","Flete proveedor → Prep · lote"],
+  ["prep","Prep Center · por unidad"],
+  ["other","Otros costos Prep · lote"],
+  ["amazon","Flete Prep → Amazon / ubicación · lote"]
+ ];
+ function field(id,label){return '<label>'+esc(label)+' · US$<input id="op-edit-'+id+'" type="number" min="0" step="any"></label>'}
+ host.innerHTML='<div class="ops-close"><b>Editar compra '+esc(id)+'</b><div class="ops-muted">La predicción original no cambia. Edita únicamente los costos de este lote en USD. La inversión se calcula automáticamente.</div><div class="ops-grid"><label>Unidades compradas<input id="op-edit-units" type="number" min="1" step="1" value="'+esc(buy.units)+'"></label><label>Inversión del lote US$ (calculada)<input id="op-edit-investment" type="number" readonly></label></div><div class="ops-grid">'+fields.map(function(f){return field(f[0],f[1])}).join("")+'</div><button type="button" id="op-edit-use-current" class="ops-btn">Usar costos del análisis de este ASIN</button><div id="op-edit-breakdown"></div><div id="op-edit-warning"></div><button id="op-edit-confirm" class="ops-btn">Guardar cambios</button> <button id="op-edit-cancel" class="ops-btn">Cancelar</button></div>';
+ function readModel(){return modelFromActualParts(fields.map(function(f){return domNumber("op-edit-"+f[0])}))}
+ function fillModel(model){
+  var required=["displayedUnit","taxUnit","supplierToPrepLot","prepUnit","prepToAmazonLot","rate"];
+  var valid=model&&required.every(function(k){return num(model[k])!==null});
+  var b=valid?costBreakdown(model,1):null,vals=b?[b.productUnitUSD,b.supplierToPrepLotUSD,b.prepUnit,b.otherPrepLot,b.prepToAmazonLot]:[];
+  fields.forEach(function(f,i){document.getElementById("op-edit-"+f[0]).value=vals[i]==null?"":vals[i]});
  }
- var investmentInput=document.getElementById("op-edit-investment");if(investmentInput)investmentInput.addEventListener("input",function(){previewPurchase(q,num(document.getElementById("op-edit-units").value),this.value!==""?Number(this.value):NaN);if(window.AMAZON_PURCHASE_PREVIEW){window.AMAZON_PURCHASE_PREVIEW.operationId=id;renderEditorFigures(num(document.getElementById("op-edit-units").value),this.value!==""?Number(this.value):NaN);if(window.JEV_FINANCIAL_SYNC)window.JEV_FINANCIAL_SYNC.sync()}});
- var ui=document.getElementById("op-edit-units");if(ui)ui.addEventListener("input",refreshEdit);refreshEdit(false);
+ function refreshEdit(){
+  var units=domNumber("op-edit-units"),w=document.getElementById("op-edit-warning"),inv=document.getElementById("op-edit-investment"),bd=document.getElementById("op-edit-breakdown"),model=readModel();
+  var b=Number.isInteger(units)&&units>0&&model?costBreakdown(model,units):null;
+  if(b)b.total=roundMoney(b.total);
+  inv.value=b?b.total.toFixed(2):"";
+  bd.innerHTML=breakdownHtml(b);
+  var matching=sameActiveProduct(o),z=overrideFor(q,units),notes=[];
+  if(!matching)notes.push("Carga el ASIN y marketplace de esta compra en Análisis de producto antes de recalcular su resultado.");
+  if(!b)notes.push("Completa todos los costos no negativos y una cantidad entera positiva.");
+  if(z.isOverride)notes.push("Override: Motor Scoring recomendó máximo "+z.recommended+" unidades.");
+  if(b&&Math.abs(Number(buy.investment)-b.total)>=.005)notes.push("Inversión anterior: "+money(buy.investment)+" · inversión corregida: "+money(b.total)+".");
+  w.innerHTML=notes.length?'<div class="ops-override">'+notes.map(esc).join("<br>")+'</div>':"";
+  if(b&&matching){
+   previewPurchase({costModel:model},units,b.total);
+   if(window.AMAZON_PURCHASE_PREVIEW){window.AMAZON_PURCHASE_PREVIEW.operationId=id;renderEditorFigures(units,b.total);if(window.JEV_FINANCIAL_SYNC)window.JEV_FINANCIAL_SYNC.sync()}
+  }else{
+   clearPurchasePreview();
+   // Keep the existing form mounted, and avoid displaying another ASIN's estimate.
+   var node=document.getElementById("op-lot-figures");
+   if(!node){node=document.createElement("div");node.id="op-lot-figures";host.appendChild(node)}
+   var price=buy.summary&&buy.summary.inputs&&buy.summary.inputs.p_precio;
+   node.innerHTML=b?lotFiguresHtml(units,b.total,null,{inputs:{p_precio:price}}):"";
+  }
+  return b;
+ }
+ fillModel(actualCostModel(o));
+ fields.forEach(function(f){document.getElementById("op-edit-"+f[0]).addEventListener("input",refreshEdit)});
+ document.getElementById("op-edit-units").addEventListener("input",refreshEdit);
+ document.getElementById("op-edit-use-current").onclick=function(){
+  if(!sameActiveProduct(o)){alert("Carga primero el ASIN y marketplace de esta compra.");return}
+  var model=captureCostModel();
+  if(["displayedUnit","taxUnit","supplierToPrepLot","prepUnit","prepToAmazonLot","rate"].some(function(k){return model[k]===null||model[k]===undefined})){alert("Completa los costos del análisis antes de importarlos.");return}
+  fillModel(model);refreshEdit();
+ };
+ refreshEdit();
  document.getElementById("op-edit-cancel").onclick=function(){host.innerHTML="";cancelPreview()};
  document.getElementById("op-edit-confirm").onclick=function(){
-  var units=num(document.getElementById("op-edit-units").value),investment=num(document.getElementById("op-edit-investment").value);
-  if(units==null||units<1||investment==null||investment<0){alert("Completa unidades e inversión real.");return}
-  units=Math.round(units);if(!checkPurchaseCapital(investment,id))return;var z=overrideFor(q,units);
-  if(z.isOverride&&!confirm("Motor Scoring recomendó máximo "+z.recommended+" unidad"+(z.recommended===1?"":"es")+" y estás dejando la compra en "+units+". ¿Confirmas el override manual?"))return;
-  var old={units:buy.units,investment:buy.investment,costBreakdown:buy.costBreakdown||null,override:buy.override||null,changedAt:new Date().toISOString()};
-  var history=Array.isArray(buy.editHistory)?buy.editHistory:[];history.push(old);
-  buy.units=units;buy.investment=investment;buy.estimate=purchaseEstimate(units,investment);buy.costBreakdown=costBreakdown(q.costModel,units);
-  buy.override=z.isOverride?{manual:true,type:"UNIDADES_SOBRE_RECOMENDACION",recommendedUnits:z.recommended,actualUnits:units,confirmedAt:new Date().toISOString()}:null;
-  buy.summary=freezePreview(id);buy.editHistory=history;buy.lastEditedAt=new Date().toISOString();if(!save(ops)){alert("No se pudo guardar la modificación de la compra.");return}selectPurchase(o,buy.summary);render(true,true)
+  var units=domNumber("op-edit-units"),model=readModel(),b=refreshEdit();
+  if(!b||!model){alert("Completa todos los costos y unidades de la compra.");return}
+  if(!sameActiveProduct(o)){alert("Carga el ASIN y marketplace de esta compra antes de guardar.");return}
+  var investment=b.total; if(!checkPurchaseCapital(investment,id))return;
+  var z=overrideFor(q,units);
+  if(z.isOverride&&!confirm("Motor Scoring recomendó máximo "+z.recommended+" unidad(es) y estás editando la compra a "+units+". ¿Confirmas el override manual?"))return;
+  var estimate=purchaseEstimate(units,investment),summary=freezePreview(id);
+  if(!estimate||!summary){alert("Completa el análisis financiero de este ASIN antes de guardar el lote.");return}
+  // Re-read the journal to avoid replacing operations changed in another view.
+  var latest=load(),record=latest.filter(function(x){return x.id===id})[0];
+  if(!record||record.status!=="ABIERTA"||JSON.stringify(record.purchase)!==original){alert("La compra cambió desde que abriste el editor. Cancela y vuelve a abrirla.");return}
+  var prev=record.purchase,old={units:prev.units,investment:prev.investment,costModel:copy(prev.costModel||null),costBreakdown:copy(prev.costBreakdown||null),estimate:copy(prev.estimate),summary:copy(prev.summary),override:copy(prev.override||null),changedAt:new Date().toISOString()};
+  var history=Array.isArray(prev.editHistory)?prev.editHistory.slice():[];history.push(old);
+  prev.units=units;prev.investment=investment;prev.costModel=model;prev.estimate=estimate;prev.costBreakdown=b;
+  prev.override=z.isOverride?{manual:true,type:"UNIDADES_SOBRE_RECOMENDACION",recommendedUnits:z.recommended,actualUnits:units,confirmedAt:new Date().toISOString()}:null;
+  prev.summary=summary;prev.editHistory=history;prev.lastEditedAt=new Date().toISOString();
+  if(!save(latest)){alert("No se pudo guardar la modificación de la compra.");return}
+  selectPurchase(record,prev.summary);render(true,true);
  };
 }
 
