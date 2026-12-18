@@ -29,7 +29,7 @@ function lot(id, units, investment) {
 function initial() {
   const ops = [lot('OP-EIGHT',8,96),lot('OP-ONE',1,19)];
   return {[KEY]:JSON.stringify(ops),[SELECTED]:JSON.stringify({id:ops[0].id,summary:ops[0].purchase.summary}),
-    jev_v1:JSON.stringify({capital:{reserveTarget:100},costs:{checkout:{displayedUnit:10,taxUnit:0,supplierToPrepLot:6},prep:{prepUnit:1,otherPrepLot:1,prepToAmazonLot:1}}}),
+    jev_v1:JSON.stringify({product:{asin:'SYNTHETIC'},capital:{reserveTarget:100},costs:{checkout:{displayedUnit:10,taxUnit:0,supplierToPrepLot:6},prep:{prepUnit:1,otherPrepLot:1,prepToAmazonLot:1}}}),
     fba_v2:JSON.stringify({p_presu:'300',p_unid:'1',p_precio:'39.99'})};
 }
 function storage(w) { return Object.fromEntries(Object.keys(w.localStorage).map(k=>[k,w.localStorage.getItem(k)])); }
@@ -466,6 +466,42 @@ function checkTabs(w){
       assert.equal(w.AMAZON_CAPITAL_BALANCE().available,126.35);
       edit();assert.equal(w.document.getElementById('op-edit-supplier').value,'8.99');w.document.getElementById('op-edit-cancel').click();
       console.log('PASS: edit actual costs, single-count lot freight, immutable prediction, journal, cancel, reload and balance.');
+    }
+    // Navigation/filtering is read-only, scales to multiple lots, and never hides capital.
+    {
+      const A='B0FILTER01',B='B0FILTER02',seed=initial();delete seed[SELECTED];
+      const list=Array.from({length:24},(_,i)=>{const o=lot('OP-FILTER-'+i,1,19);o.product.asin=i<12?A:B;return o});
+      const analysis=clone(list[0]);analysis.id='ANALYSIS-A';analysis.status='ANALISIS';analysis.kind='ANALISIS';analysis.purchase=null;
+      list.push(analysis);
+      seed[KEY]=JSON.stringify(list);
+      const state=JSON.parse(seed.jev_v1);state.product.asin=A;seed.jev_v1=JSON.stringify(state);
+      seed.fba_v2=JSON.stringify({...JSON.parse(seed.fba_v2),p_presu:'1000'});
+      w.close();({w,alerts}=await mount(seed));
+      const doc=w.document,records=()=>Array.from(doc.querySelectorAll('#ops-open-purchases .ops-open-record'));
+      const select=value=>{const el=doc.getElementById('ops-asin-filter');el.value=value;el.dispatchEvent(new w.Event('change',{bubbles:true}))};
+      const before=storage(w),balance=clone(w.AMAZON_CAPITAL_BALANCE());
+      assert.equal(doc.getElementById('ops-asin-filter').value,'current');
+      assert.equal(records().length,12);assert(records().every(el=>!el.open));
+      assert.match(doc.querySelector('#ops-open-purchases>summary').textContent,/12 de 24/);
+      assert.equal(doc.querySelector('#ops-saved-analyses').open,false);
+      assert.equal(doc.querySelectorAll('#ops-saved-analyses .ops-open-record').length,1);
+      select('asin:'+B);assert.equal(records().length,12);assert(records().every(el=>el.textContent.includes(B)));
+      select('all');assert.equal(records().length,24);assert.match(doc.querySelector('#ops-open-purchases>summary').textContent,/\(24\)/);
+      assert.deepEqual(storage(w),before);assert.deepEqual(clone(w.AMAZON_CAPITAL_BALANCE()),balance);
+      assert.equal(w.JEV_FINANCIAL_SYNC.globalTotals().count,24);
+      closeEditor(w,list[0].id);assert(doc.querySelector('[data-id="OP-FILTER-0"].ops-open-record').open);
+      select('current');assert.match(alerts.pop(),/Guarda o cancela/);assert.equal(doc.getElementById('ops-asin-filter').value,'all');
+      fillClose(w,{units:1,price:39.99,returns:0,dtc:61,profit:5});confirmClose(w);await wait(250);
+      assert.equal(records().length,23);assert(!doc.querySelector('#ops-list [data-id="OP-FILTER-0"]'));
+      assert(doc.querySelector('#closed_operations_history [data-id="OP-FILTER-0"]'));
+      assert.equal(operations(w)[0].status,'CERRADA');assert.deepEqual(operations(w).slice(1),list.slice(1));
+      assert.equal(w.AMAZON_CAPITAL_BALANCE().committed,balance.committed-19);
+      assert.equal(w.JEV_FINANCIAL_SYNC.globalTotals().closedCount,1);
+      const data=storage(w);w.close();({w,alerts}=await mount(data));
+      assert.equal(w.document.getElementById('ops-asin-filter').value,'current');
+      assert.equal(w.document.querySelectorAll('#ops-open-purchases .ops-open-record').length,11);
+      assert(w.document.querySelector('#closed_operations_history [data-id="OP-FILTER-0"]'));
+      console.log('PASS: 24 purchases, ASIN filters, collapsed records, separate analyses, immutable global balances, settlement and reload.');
     }
     console.log('PASS: real full-page closure and deletion of open/closed operations; cancel and storage failure preserve records; deleting gains/losses recalculates capital and summaries; legacy and reload; untouched other lots and predictions; global separation; validation; engine self-tests.');
   } finally { windows.forEach(w=>w.close());await new Promise(resolve=>server.close(resolve)); }
