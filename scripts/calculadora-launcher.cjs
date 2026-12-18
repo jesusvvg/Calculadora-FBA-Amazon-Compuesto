@@ -177,7 +177,8 @@ async function serve(config) {
   const token = crypto.randomBytes(32).toString('hex');
   const app = require('../server/jev-server.cjs').createServer({
     enabled: process.env.JEV_ENABLED === '1', apiKey: process.env.TYPESAFE_API_KEY,
-    accessToken: process.env.JEV_ACCESS_TOKEN, publicOrigin: process.env.JEV_PUBLIC_ORIGIN
+    accessToken: process.env.JEV_ACCESS_TOKEN, publicOrigin: process.env.JEV_PUBLIC_ORIGIN,
+    dataDir: process.env.CALCULADOR_DATA_DIR || require('../server/calculator-storage.cjs').defaultDataDir()
   });
   let closing = false;
   const local = net.createServer(socket => {
