@@ -45,7 +45,7 @@ function createServer(options={}) {
   if(enabled && accessToken.length<32) throw new Error('JEV_ACCESS_TOKEN debe tener al menos 32 caracteres.');
   let storage=null;
   const diskEnabled=!!options.dataDir && (!publicOrigin || publicOrigin.hostname==='127.0.0.1');
-  if(diskEnabled){try{storage=require('./calculator-storage.cjs').openStore(options.dataDir)}catch(e){
+  if(diskEnabled){try{storage=require('./calculator-storage.cjs').openStore(options.dataDir,{oneDrive:true})}catch(e){
     console.error('Almacenamiento SQLite no disponible: '+(e.code||e.name||'ERROR'));
   }}
   let day=-1, attempts=0, minute=[], active=0;
