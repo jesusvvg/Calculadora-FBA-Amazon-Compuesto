@@ -107,6 +107,35 @@ function closeLot(w,id,units,profit){
     w.Storage.prototype.setItem=function(k,v){if(k===CAT)throw new Error('quota');return set.call(this,k,v)};
     change(w,'jev_asin',A);assert.match(alerts.pop(),/No se pudo guardar/);assert.equal(read(w,KEY).product.asin,B);
     assert.deepEqual(saved(w),beforeFailure);w.Storage.prototype.setItem=set;
+    // Regression: normal F5 must preserve the cash analysis, even before assigning an ASIN.
+    ({w}=await mount({}));input(w,'c_compra','2026-11-28');input(w,'c_activ','30');input(w,'c_corte1','8');input(w,'c_corte2','22');
+    data=saved(w);w.close();({w,navigations}=await mount(data));
+    assert.equal(w.document.getElementById('c_compra').value,'2026-11-28');assert.equal(w.document.getElementById('c_activ').value,'30');
+    change(w,'jev_asin',A);assert.equal(navigations(),1);
+    data=saved(w);w.close();({w}=await mount(data));
+    assert.equal(w.document.getElementById('c_compra').value,'2026-11-28');assert.equal(w.document.getElementById('c_activ').value,'30');
+    assert.equal(w.document.getElementById('c_corte1').value,'8');assert.equal(w.document.getElementById('c_corte2').value,'22');
+    input(w,'p_precio','35.69');input(w,'c_activ','31');data=saved(w);
+    delete data.fba_v2;w.close();({w}=await mount(data));
+    assert.equal(w.document.getElementById('p_precio').value,'35.69');assert.equal(w.document.getElementById('c_activ').value,'31','active catalog restores missing numeric snapshot');
+    // An independent journal preserves recorded purchases if the primary key disappears.
+    ({w}=await mount());data=saved(w);assert(data.amazon_compuesto_operations_journal_v1);delete data[OPS];w.close();({w}=await mount(data));
+    assert.deepEqual(read(w,OPS),JSON.parse(initial()[OPS]));
+    // A malformed or failed backup restoration must never delete the current ledger.
+    function restoreFile(storage){
+      const field=w.document.getElementById('data-backup-file');
+      Object.defineProperty(field,'files',{configurable:true,value:[new w.File([JSON.stringify({schema:'calculador-amazon-compuesto-backup-v1',version:1,storage})],'backup.json',{type:'application/json'})]});
+      field.dispatchEvent(new w.Event('change',{bubbles:true}));
+    }
+    const beforeRestore=saved(w);
+    restoreFile({[OPS]:'not-json'});await wait(100);
+    assert.deepEqual(saved(w),beforeRestore,'invalid backup has no side effects');
+    const priorSet=w.Storage.prototype.setItem;
+    w.Storage.prototype.setItem=function(k,v){if(k===OPS&&v==='[]')throw new Error('quota');return priorSet.call(this,k,v)};
+    restoreFile({fba_v2:JSON.stringify({c_compra:'2020-01-01'}),[OPS]:'[]'});await wait(100);
+    w.Storage.prototype.setItem=priorSet;
+    assert.deepEqual(saved(w),beforeRestore,'failed restore rolls back numeric inputs and preserves purchase ledger');
+    assert.match(w.document.getElementById('data-tools-status').textContent,/conservaron los datos anteriores/);
     // Currency conversion only changes the reference display; it never rewrites source costs or saved lots.
     ({w}=await mount());const lotsBeforeCurrency=clone(read(w,OPS));
     for(const id of scoreIds)w.document.getElementById(id).open=true;

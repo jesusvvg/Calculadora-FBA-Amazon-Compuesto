@@ -2,8 +2,25 @@
 "use strict";
 var KEY="amazon_compuesto_operations_v1",SELECTED_KEY="amazon_compuesto_selected_purchase_v1";
 
-function load(){try{var x=JSON.parse(localStorage.getItem(KEY)||"[]");return Array.isArray(x)?x:[]}catch(e){return []}}
-function save(x){try{localStorage.setItem(KEY,JSON.stringify(x));window.dispatchEvent(new Event("motor-scoring-operations-changed"));return true}catch(e){return false}}
+var JOURNAL_KEY="amazon_compuesto_operations_journal_v1";
+function readList(raw){if(raw===null)return null;try{var x=JSON.parse(raw);return Array.isArray(x)?x:null}catch(e){return null}}
+function load(){
+ try{var raw=localStorage.getItem(KEY),x=readList(raw),journalRaw=localStorage.getItem(JOURNAL_KEY),journal=readList(journalRaw);
+  if(x!==null){if(journalRaw===null)try{localStorage.setItem(JOURNAL_KEY,raw)}catch(e){}return x}
+  if(journal!==null){try{localStorage.setItem(KEY,journalRaw)}catch(e){}return journal}
+  if(raw!==null||journalRaw!==null)throw new Error("Registro ilegible");
+  return [];
+ }catch(e){if(typeof window.storageWarning==="function")window.storageWarning("No se pudo leer el historial de compras. No se guardarán operaciones hasta recuperar un respaldo válido.");return []}
+}
+function save(x){
+ try{var old=localStorage.getItem(KEY),oldJournal=localStorage.getItem(JOURNAL_KEY);
+  if((old!==null||oldJournal!==null)&&readList(old)===null&&readList(oldJournal)===null)return false;
+  var raw=JSON.stringify(x);
+  try{localStorage.setItem(JOURNAL_KEY,raw);localStorage.setItem(KEY,raw)}
+  catch(e){try{if(oldJournal===null)localStorage.removeItem(JOURNAL_KEY);else localStorage.setItem(JOURNAL_KEY,oldJournal)}catch(rollbackError){}return false}
+ }catch(e){return false}
+ window.dispatchEvent(new Event("motor-scoring-operations-changed"));return true
+}
 function esc(x){return String(x==null?"":x).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function money(x){return x==null||!isFinite(x)?"—":"$"+Number(x).toFixed(2)}
 function num(x){if(x==null||String(x).trim()==="")return null;var n=Number(x);return isFinite(n)?n:null}
@@ -234,7 +251,7 @@ function purchaseForm(o){
   units=Math.round(units);if(!checkPurchaseCapital(investment,null))return;var z=overrideFor(q,units),breakdown=costBreakdown(q.costModel,units);
   if(z.isOverride&&!confirm("Motor Scoring recomendó máximo "+z.recommended+" unidad"+(z.recommended===1?"":"es")+" y estás registrando "+units+". Esto excede la recomendación del motor. ¿Confirmas el override manual?"))return;
   o.purchase={units:units,investment:investment,estimate:purchaseEstimate(units,investment),costBreakdown:breakdown,registeredAt:new Date().toISOString(),override:z.isOverride?{manual:true,type:"UNIDADES_SOBRE_RECOMENDACION",recommendedUnits:z.recommended,actualUnits:units,confirmedAt:new Date().toISOString()}:null,editHistory:[]};
-  o.status="ABIERTA";o.purchase.summary=freezePreview(o.id);var ops=load();ops.push(o);save(ops);selectPurchase(o,o.purchase.summary);render(true,true)
+  o.status="ABIERTA";o.purchase.summary=freezePreview(o.id);var ops=load();ops.push(o);if(!save(ops)){alert("No se pudo registrar la compra. Revisa el almacenamiento.");return}selectPurchase(o,o.purchase.summary);render(true,true)
  };
 }
 
@@ -264,7 +281,7 @@ function editPurchaseForm(id){
   var history=Array.isArray(buy.editHistory)?buy.editHistory:[];history.push(old);
   buy.units=units;buy.investment=investment;buy.estimate=purchaseEstimate(units,investment);buy.costBreakdown=costBreakdown(q.costModel,units);
   buy.override=z.isOverride?{manual:true,type:"UNIDADES_SOBRE_RECOMENDACION",recommendedUnits:z.recommended,actualUnits:units,confirmedAt:new Date().toISOString()}:null;
-  buy.summary=freezePreview(id);buy.editHistory=history;buy.lastEditedAt=new Date().toISOString();save(ops);selectPurchase(o,buy.summary);render(true,true)
+  buy.summary=freezePreview(id);buy.editHistory=history;buy.lastEditedAt=new Date().toISOString();if(!save(ops)){alert("No se pudo guardar la modificación de la compra.");return}selectPurchase(o,buy.summary);render(true,true)
  };
 }
 
@@ -349,7 +366,7 @@ function render(resetEditor,keepPreview){
  Array.prototype.forEach.call(document.querySelectorAll(".ops-edit-btn"),function(x){x.onclick=function(){editPurchaseForm(this.getAttribute("data-id"))}});
  Array.prototype.forEach.call(document.querySelectorAll(".ops-delete-btn"),function(x){x.onclick=function(){deleteOperation(this.getAttribute("data-id"))}});
  Array.prototype.forEach.call(document.querySelectorAll(".ops-summary-btn"),function(x){x.onclick=function(){var row=x.closest(".ops-row"),detail=row&&row.querySelector(".ops-lot-details");if(detail){detail.open=!detail.open;if(detail.open&&detail.scrollIntoView)detail.scrollIntoView({block:"nearest"})}}});
- var a=document.getElementById("ops-analysis");if(a)a.onclick=function(){var o=snapshot("ANALISIS");if(!o){alert("El Motor Scoring todavía no está listo.");return}var list=load();list.push(o);save(list);render(true)};
+ var a=document.getElementById("ops-analysis");if(a)a.onclick=function(){var o=snapshot("ANALISIS");if(!o){alert("El Motor Scoring todavía no está listo.");return}var list=load();list.push(o);if(!save(list)){alert("No se pudo guardar el análisis.");return}render(true)};
  var b=document.getElementById("ops-buy");if(b)b.onclick=function(){var o=snapshot("COMPRA");if(!o||o.prediction.decision!=="COMPRAR PILOTO"){alert("Motor Scoring no recomienda compra con la decisión actual.");return}purchaseForm(o)};
 }
 

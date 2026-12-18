@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261126-closed-operation-delete-76";
+var CACHE = "fba-calc-motor-scoring-v1-20261217-persistencia-77";
 var ASSETS = [
   "./",
   "./index.html",
@@ -32,7 +32,7 @@ self.addEventListener("install", function (e) {
 
 self.addEventListener("activate", function (e) {
   e.waitUntil(caches.keys().then(function (keys) {
-    return Promise.all(keys.map(function (k) { if (k !== CACHE) return caches.delete(k); }));
+    return Promise.all(keys.map(function (k) { if (k !== CACHE && k.startsWith("fba-calc-motor-scoring-v1-")) return caches.delete(k); }));
   }).then(function () { return self.clients.claim(); }));
 });
 
@@ -42,12 +42,12 @@ self.addEventListener("fetch", function (e) {
 
   e.respondWith(
     fetch(e.request, {cache:"no-store"}).then(function (res) {
-      var copy = res.clone();
-      caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
+      if(res.ok){var copy = res.clone();
+      caches.open(CACHE).then(function (c) { c.put(e.request, copy); });}
       return res;
     }).catch(function () {
       return caches.match(e.request).then(function (r) {
-        return r || caches.match("./index.html");
+        return r || (e.request.mode === "navigate" ? caches.match("./index.html") : Response.error());
       });
     })
   );
