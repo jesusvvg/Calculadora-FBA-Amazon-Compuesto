@@ -2,6 +2,7 @@
 "use strict";
 var KEY="amazon_compuesto_operations_v1",SELECTED_KEY="amazon_compuesto_selected_purchase_v1";
 
+var operationFilter="current";
 var JOURNAL_KEY="amazon_compuesto_operations_journal_v1";
 function readList(raw){if(raw===null)return null;try{var x=JSON.parse(raw);return Array.isArray(x)?x:null}catch(e){return null}}
 function load(){
@@ -144,14 +145,14 @@ function styles(){
  var x=document.createElement("style");x.id="ops-style";
  x.textContent=".ops-box{margin:14px 0;padding:14px;border:1px solid var(--line);background:var(--panel)}.ops-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.ops-actions{display:flex;gap:8px;flex-wrap:wrap}.ops-btn{padding:9px 12px;border:1px solid var(--deep);background:var(--panel);cursor:pointer;font-weight:700}.ops-btn:disabled{opacity:.45;cursor:not-allowed}.ops-row{border-top:1px solid var(--line);padding:10px 0;font-size:12px;line-height:1.5}.ops-row .ops-actions{margin-top:9px}.ops-muted{color:var(--muted);font-size:11px}.ops-empty{color:var(--muted);padding-top:8px}.ops-close{margin-top:10px;padding:12px;border:1px solid var(--line);background:var(--panelAlt)}.ops-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}.ops-grid label{font-size:11px;color:var(--muted)}.ops-grid input{width:100%;box-sizing:border-box;padding:8px;margin-top:4px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}.ops-override{display:block;clear:both;margin:8px 0 10px;padding:8px 10px;border-left:3px solid var(--warn);background:var(--warnBg);font-size:11px;line-height:1.45}.ops-costs{margin:10px 0;padding:10px;border:1px solid var(--line);background:var(--panel);font-size:11px;line-height:1.55}.ops-costs-row{display:flex;justify-content:space-between;gap:12px}.ops-costs-total{margin-top:6px;padding-top:6px;border-top:1px solid var(--line);font-weight:700}.ops-danger{border-color:var(--bad);color:var(--bad)}@media(max-width:620px){.ops-head{align-items:flex-start;flex-direction:column}.ops-grid{grid-template-columns:1fr}}";
  document.head.appendChild(x)
- var archiveStyle=document.createElement("style");archiveStyle.textContent=".ops-archive-fold>summary{cursor:pointer;margin-bottom:0}.ops-archive-fold[open]>summary{margin-bottom:10px}.ops-closed-record{border-top:1px solid var(--line)}.ops-closed-record>summary{cursor:pointer;font-size:12px;font-weight:700;padding:10px 0}.ops-closed-record .ops-row{border-top:0}.ops-box[hidden]{display:none}";document.head.appendChild(archiveStyle);
+ var archiveStyle=document.createElement("style");archiveStyle.textContent=".ops-archive-fold>summary{cursor:pointer;margin-bottom:0}.ops-archive-fold[open]>summary{margin-bottom:10px}.ops-closed-record{border-top:1px solid var(--line)}.ops-closed-record>summary{cursor:pointer;font-size:12px;font-weight:700;padding:10px 0}.ops-closed-record .ops-row{border-top:0}.ops-box[hidden]{display:none}.ops-filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;font-size:12px}.ops-filter select{max-width:100%;min-width:0;flex:1;padding:8px;border:1px solid var(--line);background:var(--panelAlt);color:var(--ink)}.ops-open-group{border:1px solid var(--line);padding:10px;margin-top:8px}.ops-open-group>summary,.ops-open-record>summary{cursor:pointer;font-weight:700;overflow-wrap:anywhere}.ops-open-group>summary{font-size:13px}.ops-open-record{margin-top:8px;border-top:1px solid var(--line)}.ops-open-record>summary{font-size:12px;padding:10px 0}.ops-open-record .ops-row{border-top:0;padding-top:0}";document.head.appendChild(archiveStyle);
 }
 
 function editorHost(id){
  var root=document.getElementById("operations_history"),host=document.getElementById("ops-editor");if(!root||!host)return null;
  var row=null;if(id)Array.prototype.some.call(root.querySelectorAll(".ops-row"),function(node){if(node.getAttribute("data-operation-id")===id){row=node;return true}return false});
  if(id&&!row)return null;
- if(row){if(host.parentNode!==row)row.appendChild(host)}else root.insertBefore(host,document.getElementById("ops-list"));
+ if(row){var fold=row.closest(".ops-open-record"),group=row.closest(".ops-open-group");if(fold)fold.open=true;if(group)group.open=true;if(host.parentNode!==row)row.appendChild(host)}else root.insertBefore(host,document.getElementById("ops-list"));
  return host;
 }
 
@@ -426,14 +427,41 @@ function renderClosed(ops){
  if(archive._motorScoringHtml!==html){archive.innerHTML=html;archive._motorScoringHtml=html;}
 }
 
+function normalizedAsin(value){return String(value||"").trim().toUpperCase()}
+function operationAsin(o){return normalizedAsin((o.product||{}).asin)}
+function operationListHtml(active,root){
+ var current=normalizedAsin((readJevState().product||{}).asin),asins=Array.from(new Set(active.map(operationAsin).filter(Boolean))).sort();
+ if(operationFilter.indexOf("asin:")===0&&asins.indexOf(operationFilter.slice(5))===-1)asins.push(operationFilter.slice(5));
+ function matches(o){var asin=operationAsin(o);return operationFilter==="all"||(operationFilter==="current"?!!current&&asin===current:operationFilter==="unassigned"?!asin:operationFilter==="asin:"+asin)}
+ function option(value,label){return '<option value="'+esc(value)+'"'+(operationFilter===value?' selected':'')+'>'+esc(label)+'</option>'}
+ var options=option("current","ASIN actual"+(current?" · "+current:" (sin ASIN)"))+option("all","Todas las compras y análisis")+asins.map(function(asin){return option("asin:"+asin,asin)}).join("")+
+  (active.some(function(o){return !operationAsin(o)})||operationFilter==="unassigned"?option("unassigned","Sin ASIN registrado"):"");
+ var expanded=new Set(Array.from(root.querySelectorAll(".ops-open-record[open]")).map(function(el){return el.getAttribute("data-id")}));
+ function group(id,label,items,defaultOpen){
+  var visible=items.filter(matches).slice().reverse(),previous=root.querySelector("#"+id),open=previous?previous.open:defaultOpen;
+  var count=visible.length===items.length?items.length:visible.length+" de "+items.length;
+  return '<details class="ops-open-group" id="'+id+'"'+(open?' open':'')+'><summary>'+label+' ('+count+')</summary>'+
+   (visible.length?visible.map(function(o){
+    var buy=o.purchase,q=o.prediction||{},summary=esc(o.id)+' · '+esc(operationAsin(o)||"SIN ASIN")+
+     (buy?' · '+esc(buy.units)+' u · '+money(buy.investment):(q.decision?' · '+esc(q.decision):''));
+    return '<details class="ops-open-record" data-id="'+esc(o.id)+'"'+(expanded.has(String(o.id))?' open':'')+'><summary>'+summary+'</summary>'+operationRowHtml(o)+'</details>'
+   }).join(""):'<div class="ops-empty">'+(items.length?"No hay registros de este ASIN. Cambia el filtro para ver otros.":"No hay registros.")+'</div>')+'</details>'
+ }
+ return '<div class="ops-filter"><label for="ops-asin-filter">Mostrar</label><select id="ops-asin-filter">'+options+'</select></div>'+
+ group("ops-open-purchases","Compras abiertas",active.filter(function(o){return o.status==="ABIERTA"}),true)+
+ group("ops-saved-analyses","Análisis guardados",active.filter(function(o){return o.status!=="ABIERTA"}),false)
+}
+
 function render(resetEditor,keepPreview){
  if(resetEditor&&!keepPreview)forgetSelected();
  var root=document.getElementById("operations_history");if(!root)return;
  var editor=document.getElementById("ops-editor");
  if(!resetEditor&&editor&&editor.childElementCount){return}
  var ops=load(),active=ops.filter(function(o){return o.status!=="CERRADA"}),engine=window.MOTOR_SCORING_ENGINE,canBuy=!!(engine&&engine.final&&engine.final.decision==="COMPRAR PILOTO");
+ var listHtml=operationListHtml(active,root);
  root.innerHTML='<div class="ops-head"><div><div class="cardtitle">Registro de análisis y operaciones · v1</div><div class="ops-muted">ANÁLISIS guarda la evaluación del Motor Scoring. COMPRA abre seguimiento real y permite comparar predicción vs resultado.</div></div><div class="ops-actions"><button id="ops-analysis" class="ops-btn">Guardar análisis</button><button id="ops-buy" class="ops-btn" '+(canBuy?'':'disabled')+'>Registrar compra</button></div></div><div id="ops-editor"></div><div id="ops-list">'+
- (active.length?active.slice().reverse().map(operationRowHtml).join(""):'<div class="ops-empty">No hay análisis ni compras abiertas en este registro.</div>')+'</div>';
+ listHtml+'</div>';
+ var filter=document.getElementById("ops-asin-filter");filter.onchange=function(){var host=document.getElementById("ops-editor");if(host&&host.childElementCount){this.value=operationFilter;alert("Guarda o cancela el formulario abierto antes de cambiar el filtro.");return}operationFilter=this.value;render(false,true)};
  renderClosed(ops);
  Array.prototype.forEach.call(document.querySelectorAll(".ops-close-btn"),function(x){x.onclick=function(){closeForm(this.getAttribute("data-id"))}});
  Array.prototype.forEach.call(document.querySelectorAll(".ops-edit-btn"),function(x){x.onclick=function(){editPurchaseForm(this.getAttribute("data-id"))}});
