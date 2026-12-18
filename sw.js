@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261217-sqlite-78";
+var CACHE = "fba-calc-motor-scoring-v1-20261217-onedrive-79";
 var ASSETS = [
   "./",
   "./index.html",
