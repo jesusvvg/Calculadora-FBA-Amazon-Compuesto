@@ -110,6 +110,12 @@ async function page(){
     const hist={...noFba,[OPS]:JSON.stringify([op,an])};
     ({w}=await mount(hist));
     assert.equal(w.localStorage.getItem(OPS),hist[OPS],'operaciones y análisis guardados sin cambios');
+    const filter=w.document.getElementById('ops-asin-filter');
+    assert.equal(filter.value,'current');
+    assert.equal(w.document.querySelectorAll('#ops-list .ops-open-record').length,0,'other ASINs are hidden by default');
+    filter.value='all';filter.dispatchEvent(new w.Event('change',{bubbles:true}));
+    assert.equal(w.document.querySelectorAll('#ops-list .ops-open-record').length,2,'all saved historical records remain accessible');
+    assert.equal(w.localStorage.getItem(OPS),hist[OPS],'filtering never changes historic records');
     assert.match(w.document.body.textContent,/PREDICCIÓN:\s*COMPRAR PILOTO/,'la predicción histórica se muestra tal como se guardó');
     assert.equal(w.MOTOR_SCORING_ENGINE.final.decision,'ESPERAR','la decisión ACTUAL sí aplica la regla nueva');
     assert.equal(w.document.getElementById('ops-buy').disabled,true);w.close();
