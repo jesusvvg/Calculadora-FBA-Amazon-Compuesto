@@ -16,7 +16,7 @@ async function freePort(){let n=net.createServer();await new Promise(r=>n.listen
     return fetch(origin+'/api/storage'+sub,{method,headers:{'X-Calculador-Storage':'1',...(body?{'Content-Type':'application/json'}:{}),...headers},body:body?JSON.stringify(body):undefined});
   }
   async function start(){
-    child=spawn(process.execPath,[path.join(root,'server','jev-server.cjs')],{cwd:root,env:{...process.env,PORT:String(port),JEV_PUBLIC_ORIGIN:origin,JEV_ENABLED:'0',CALCULADOR_DATA_DIR:temp},stdio:'ignore'});
+    child=spawn(process.execPath,[path.join(root,'server','jev-server.cjs')],{cwd:root,env:{...process.env,PORT:String(port),JEV_PUBLIC_ORIGIN:origin,JEV_ENABLED:'0',CALCULADOR_DATA_DIR:temp,CALCULADOR_ONEDRIVE_DISABLED:'1'},stdio:'ignore'});
     for(let i=0;i<100;i++){try{if((await api()).ok)return}catch{}await wait(50)}
     throw new Error('Local SQLite server did not start');
   }
@@ -27,7 +27,13 @@ async function freePort(){let n=net.createServer();await new Promise(r=>n.listen
     const dom=await JSDOM.fromURL(origin,{resources:'usable',runScripts:'dangerously',virtualConsole:vc,beforeParse(w){
       Object.entries(seed).forEach(([k,v])=>w.localStorage.setItem(k,v));w.confirm=()=>true;w.alert=()=>{};
     }});
-    const w=dom.window;windows.push(w);await wait(1200);
+    const w=dom.window;windows.push(w);
+    // Windows may still be loading script resources after a fixed sleep.
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline&&(w.document.readyState!=='complete'||!w.CALCULADOR_DISK||w.document.querySelector('.local')?.textContent==='datos solo en este navegador'))await wait(50);
+    assert.equal(w.document.readyState,'complete','application scripts finished loading');
+    assert.notEqual(w.document.querySelector('.local')?.textContent,'datos solo en este navegador','disk status rendered');
+    await wait(300);
     assert.deepEqual(errors,[]);assert(w.CALCULADOR_DISK);return w;
   }
   try{
