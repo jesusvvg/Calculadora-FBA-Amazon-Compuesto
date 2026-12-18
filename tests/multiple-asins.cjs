@@ -107,6 +107,20 @@ function closeLot(w,id,units,profit){
     w.Storage.prototype.setItem=function(k,v){if(k===CAT)throw new Error('quota');return set.call(this,k,v)};
     change(w,'jev_asin',A);assert.match(alerts.pop(),/No se pudo guardar/);assert.equal(read(w,KEY).product.asin,B);
     assert.deepEqual(saved(w),beforeFailure);w.Storage.prototype.setItem=set;
+    // Regression: normal F5 must preserve the cash analysis, even before assigning an ASIN.
+    ({w}=await mount({}));input(w,'c_compra','2026-11-28');input(w,'c_activ','30');input(w,'c_corte1','8');input(w,'c_corte2','22');
+    data=saved(w);w.close();({w,navigations}=await mount(data));
+    assert.equal(w.document.getElementById('c_compra').value,'2026-11-28');assert.equal(w.document.getElementById('c_activ').value,'30');
+    change(w,'jev_asin',A);assert.equal(navigations(),1);
+    data=saved(w);w.close();({w}=await mount(data));
+    assert.equal(w.document.getElementById('c_compra').value,'2026-11-28');assert.equal(w.document.getElementById('c_activ').value,'30');
+    assert.equal(w.document.getElementById('c_corte1').value,'8');assert.equal(w.document.getElementById('c_corte2').value,'22');
+    input(w,'p_precio','35.69');input(w,'c_activ','31');data=saved(w);
+    delete data.fba_v2;w.close();({w}=await mount(data));
+    assert.equal(w.document.getElementById('p_precio').value,'35.69');assert.equal(w.document.getElementById('c_activ').value,'31','active catalog restores missing numeric snapshot');
+    // An independent journal preserves recorded purchases if the primary key disappears.
+    ({w}=await mount());data=saved(w);assert(data.amazon_compuesto_operations_journal_v1);delete data[OPS];w.close();({w}=await mount(data));
+    assert.deepEqual(read(w,OPS),JSON.parse(initial()[OPS]));
     // Currency conversion only changes the reference display; it never rewrites source costs or saved lots.
     ({w}=await mount());const lotsBeforeCurrency=clone(read(w,OPS));
     for(const id of scoreIds)w.document.getElementById(id).open=true;
