@@ -1,4 +1,4 @@
-var CACHE = "fba-calc-motor-scoring-v1-20261218-purchase-costs-80";
+var CACHE = "fba-calc-motor-scoring-v1-20261218-open-folders-81";
 var ASSETS = [
   "./",
   "./index.html",
@@ -11,7 +11,7 @@ var ASSETS = [
   "./jev-phase5-rotation-risk.js",
   "./jev-phase6-engine.js",
   "./operations-v1.js",
-  "./operations-v1.js?v=80",
+  "./operations-v1.js?v=81",
   "./jev-financial-sync.js?v=62",
   "./jev-observer-contract.js",
   "./jev-observer-adapter.js",
