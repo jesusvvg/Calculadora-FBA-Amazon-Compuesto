@@ -10,7 +10,8 @@ const suites = [
   "tests/scanner-bridge.cjs",
   "tests/fba-verification.cjs",
   "tests/scanner-econ-review.cjs",
-  "tests/disk-persistence.cjs"
+  "tests/disk-persistence.cjs",
+  "tests/onedrive-backup.cjs"
 ];
 
 for (const suite of suites) {
