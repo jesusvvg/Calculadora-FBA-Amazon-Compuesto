@@ -121,6 +121,21 @@ function closeLot(w,id,units,profit){
     // An independent journal preserves recorded purchases if the primary key disappears.
     ({w}=await mount());data=saved(w);assert(data.amazon_compuesto_operations_journal_v1);delete data[OPS];w.close();({w}=await mount(data));
     assert.deepEqual(read(w,OPS),JSON.parse(initial()[OPS]));
+    // A malformed or failed backup restoration must never delete the current ledger.
+    function restoreFile(storage){
+      const field=w.document.getElementById('data-backup-file');
+      Object.defineProperty(field,'files',{configurable:true,value:[new w.File([JSON.stringify({schema:'calculador-amazon-compuesto-backup-v1',version:1,storage})],'backup.json',{type:'application/json'})]});
+      field.dispatchEvent(new w.Event('change',{bubbles:true}));
+    }
+    const beforeRestore=saved(w);
+    restoreFile({[OPS]:'not-json'});await wait(100);
+    assert.deepEqual(saved(w),beforeRestore,'invalid backup has no side effects');
+    const priorSet=w.Storage.prototype.setItem;
+    w.Storage.prototype.setItem=function(k,v){if(k===OPS&&v==='[]')throw new Error('quota');return priorSet.call(this,k,v)};
+    restoreFile({fba_v2:JSON.stringify({c_compra:'2020-01-01'}),[OPS]:'[]'});await wait(100);
+    w.Storage.prototype.setItem=priorSet;
+    assert.deepEqual(saved(w),beforeRestore,'failed restore rolls back numeric inputs and preserves purchase ledger');
+    assert.match(w.document.getElementById('data-tools-status').textContent,/conservaron los datos anteriores/);
     // Currency conversion only changes the reference display; it never rewrites source costs or saved lots.
     ({w}=await mount());const lotsBeforeCurrency=clone(read(w,OPS));
     for(const id of scoreIds)w.document.getElementById(id).open=true;
