@@ -7,7 +7,7 @@
     "amazon_compuesto_plan_expenses_v1","amazon_compuesto_jev_observations_v01","scanner_account_ref_v1"];
   var META="calculador_disk_sync_v1", ls=window.localStorage, proto=window.Storage.prototype;
   var set=proto.setItem, remove=proto.removeItem, clear=proto.clear;
-  var revision=0, pending=false, conflict=false, suspended=false, queued=false, lastMessage="", lastTone="";
+  var revision=0, pending=false, conflict=false, suspended=false, queued=false, lastMessage="", lastTone="", cloud=null;
   function own(obj,key){return Object.prototype.hasOwnProperty.call(obj,key)}
   function snapshot(){var out={};KEYS.forEach(function(k){var raw=ls.getItem(k);if(raw!==null)out[k]=raw});return out}
   function same(a,b){return KEYS.every(function(k){return a[k]===b[k]})}
@@ -23,9 +23,13 @@
     if(xhr.status!==200&&xhr.status!==409)throw new Error(data.status||"DISK_UNAVAILABLE");
     return data;
   }
+  function cloudLabel(){
+    if(!cloud)return "";
+    return {ready:"OneDrive: copia en carpeta",empty:"OneDrive: preparado",unavailable:"OneDrive: no detectado",unsafe:"OneDrive: ubicación no segura",conflict:"OneDrive: conflicto de copia",error:"OneDrive: copia pendiente"}[cloud.state]||"OneDrive: sin confirmar";
+  }
   function render(){
     var head=document.querySelector(".local");
-    if(head){head.textContent=lastMessage;head.style.color=lastTone==="bad"?"var(--bad)":lastTone==="warn"?"var(--warn)":"var(--good)";head.title="Base local SQLite · revisión "+revision}
+    if(head){head.textContent=lastMessage+(cloudLabel()?" · "+cloudLabel():"");head.style.color=lastTone==="bad"?"var(--bad)":lastTone==="warn"?"var(--warn)":"var(--good)";head.title="Base local SQLite · revisión "+revision+(cloud&&cloud.folder?" | "+cloud.folder+" | Sincronización remota gestionada por OneDrive":"")}
     var box=document.getElementById("disk-storage-alert");
     if(lastTone==="good"){if(box)box.hidden=true;return}
     if(!box){
@@ -39,10 +43,11 @@
     box.hidden=false;var msg=document.getElementById("disk-storage-message");
     if(msg.textContent!==lastMessage)msg.textContent=lastMessage;
   }
-  function status(msg,tone){if(msg===lastMessage&&tone===lastTone)return;lastMessage=msg;lastTone=tone;if(document.readyState!=="loading")render()}
+  function status(msg,tone){if(msg===lastMessage&&tone===lastTone)return;lastMessage=msg;lastTone=tone;if(document.querySelector(".local"))render()}
   function good(data){
-    revision=data.revision;pending=false;conflict=false;writeMeta();
+    revision=data.revision;pending=false;conflict=false;writeMeta();cloud=data.oneDrive||cloud;
     status(data.backup===false?"Guardado en disco · copia diaria pendiente":"Guardado en disco · SQLite",data.backup===false?"warn":"good");
+    if(document.querySelector(".local"))render();
     return true;
   }
   function send(storage,base) {
@@ -142,7 +147,11 @@
   proto.setItem=function(k,v){var track=this===ls&&KEYS.indexOf(String(k))>=0,before=track?ls.getItem(k):null;var result=set.apply(this,arguments);if(track&&before!==ls.getItem(k))changed();return result};
   proto.removeItem=function(k){var track=this===ls&&KEYS.indexOf(String(k))>=0,before=track?ls.getItem(k):null;var result=remove.apply(this,arguments);if(track&&before!==null)changed();return result};
   proto.clear=function(){var result=clear.apply(this,arguments);if(this===ls){pending=false;conflict=true;writeMeta();status("Se borró el navegador. La base del disco se conserva: pulsa Recuperar desde disco.","bad")}return result};
-  window.CALCULADOR_DISK={flush:flush,showRecovery:showRecovery,recover:recoverFromDisk};
+  function retryCloud(){
+    try{var disk=call("GET","");cloud=disk.oneDrive||null;render();return cloudLabel()}
+    catch(e){cloud={state:"error"};render();return cloudLabel()}
+  }
+  window.CALCULADOR_DISK={flush:flush,showRecovery:showRecovery,recover:recoverFromDisk,retryCloud:retryCloud};
   document.addEventListener("DOMContentLoaded",render);
   window.addEventListener("beforeunload",function(e){if(pending){e.preventDefault();e.returnValue=""}});
   window.addEventListener("storage",function(e){
